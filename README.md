@@ -15,7 +15,7 @@ operating-system allocation.
 ## Run the lab
 
 Open
-[`os_memory_lab_internal_vs_external_fragmentation.html`](./os_memory_lab_internal_vs_external_fragmentation.html)
+[`os_memory_lab_internal_vs_external_fragmentation.html`](https://boiakay.github.io/os-memory-lab-internal-vs-external-fragmentation/os_memory_lab_internal_vs_external_fragmentation.html)
 in a modern web browser. No build step or installation is required.
 
 The page loads Tailwind CSS and Google Fonts from their CDNs, so an internet
