@@ -1,0 +1,1992 @@
+<!DOCTYPE html>
+<html lang="en" class="scroll-smooth">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OS Memory Lab: Internal vs. External Fragmentation</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+        },
+      },
+    };
+    // Apply saved theme immediately to prevent flash
+    (function () {
+      const saved = localStorage.getItem('os-lab-theme');
+      if (saved === 'dark' || (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+        document.documentElement.classList.add('dark');
+      }
+    })();
+  </script>
+
+  <style>
+    /* Internal Fragmentation: Diagonal red/amber hatched stripe pattern */
+    .striped-internal {
+      background-color: #fff7ed;
+      background-image: repeating-linear-gradient(
+        -45deg,
+        rgba(239, 68, 68, 0.24),
+        rgba(239, 68, 68, 0.24) 7px,
+        rgba(245, 158, 11, 0.1) 7px,
+        rgba(245, 158, 11, 0.1) 14px
+      );
+    }
+    .dark .striped-internal {
+      background-color: rgba(124, 45, 18, 0.35);
+      background-image: repeating-linear-gradient(
+        -45deg,
+        rgba(248, 113, 113, 0.32),
+        rgba(248, 113, 113, 0.32) 7px,
+        rgba(251, 146, 60, 0.12) 7px,
+        rgba(251, 146, 60, 0.12) 14px
+      );
+    }
+
+    /* Free Memory Hole subtle dot grid */
+    .free-hole-bg {
+      background-color: #f8fafc;
+      background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+      background-size: 12px 12px;
+    }
+    .dark .free-hole-bg {
+      background-color: rgba(15, 23, 42, 0.6);
+      background-image: radial-gradient(#334155 1px, transparent 1px);
+      background-size: 12px 12px;
+    }
+
+    /* External Fragmentation alert pulse/shake */
+    @keyframes shakeAlert {
+      0%, 100% { transform: translateX(0); }
+      20% { transform: translateX(-4px); }
+      40% { transform: translateX(4px); }
+      60% { transform: translateX(-3px); }
+      80% { transform: translateX(3px); }
+    }
+    .animate-shake-hole {
+      animation: shakeAlert 0.45s ease-in-out 2;
+      border-color: #f43f5e !important;
+      box-shadow: 0 0 0 3px rgba(244, 63, 94, 0.35);
+    }
+
+    /* Smooth transitions for memory blocks */
+    .mem-block {
+      transition: width 0.35s cubic-bezier(0.4, 0, 0.2, 1), background-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    /* Range slider accent */
+    input[type="range"] {
+      accent-color: #4f46e5;
+    }
+
+    /* Custom subtle scrollbars for Kernel Console Logs */
+    .console-scroll::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .console-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .console-scroll::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.4);
+      border-radius: 9999px;
+    }
+
+    /* Paging highlight ring */
+    .paging-highlight {
+      box-shadow: 0 0 0 3px #f59e0b !important;
+      transform: scale(1.03);
+      z-index: 10;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 font-sans antialiased transition-colors duration-200 selection:bg-indigo-200 dark:selection:bg-indigo-800">
+
+  <!-- ==================== GLOBAL FLOATING TOOLTIP ==================== -->
+  <div id="global-tooltip" class="fixed z-50 pointer-events-none hidden max-w-xs rounded-xl bg-slate-900 dark:bg-slate-800 text-white text-xs p-3 shadow-xl border border-slate-700/80 backdrop-blur-sm"></div>
+
+  <!-- ==================== STICKY TOP NAVIGATION ==================== -->
+  <nav class="sticky top-0 z-40 bg-white/85 dark:bg-slate-900/85 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+      <a href="#concepts" class="flex items-center gap-2.5 shrink-0">
+        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-600 to-violet-600 flex items-center justify-center text-white font-mono font-bold text-sm shadow-sm">
+          OS
+        </div>
+        <span class="font-extrabold text-sm sm:text-base tracking-tight text-slate-900 dark:text-white">
+          OS Memory Lab
+        </span>
+      </a>
+
+      <!-- Quick-Jump Links -->
+      <div class="hidden md:flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
+        <a href="#concepts" class="px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-indigo-600 dark:hover:text-indigo-400 transition">Concepts</a>
+        <a href="#internal-lab" class="px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-indigo-600 dark:hover:text-indigo-400 transition">Internal Lab</a>
+        <a href="#external-lab" class="px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-indigo-600 dark:hover:text-indigo-400 transition">External Lab</a>
+        <a href="#arena" class="px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-indigo-600 dark:hover:text-indigo-400 transition">Algorithm Arena</a>
+        <a href="#paging-solution" class="px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-indigo-600 dark:hover:text-indigo-400 transition">Paging Solution</a>
+        <a href="#comparison" class="px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-indigo-600 dark:hover:text-indigo-400 transition">Comparison</a>
+        <a href="#quiz" class="px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-indigo-600 dark:hover:text-indigo-400 transition">Quiz</a>
+      </div>
+
+      <!-- Theme Toggle -->
+      <button id="theme-toggle" onclick="toggleTheme()" class="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 transition cursor-pointer" title="Toggle Light/Dark Mode">
+        <span id="theme-icon">🌙</span>
+        <span class="hidden sm:inline" id="theme-label">Dark</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- ==================== MAIN CONTENT ==================== -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-14">
+
+    <!-- ==================== SECTION 1: HERO & VISUAL CONCEPT PRIMER ==================== -->
+    <section id="concepts" class="scroll-mt-24 space-y-8">
+      <!-- Hero Banner -->
+      <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-800 p-6 sm:p-8">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+          <div class="space-y-3 max-w-2xl">
+            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-xs font-semibold border border-indigo-200/70 dark:border-indigo-800">
+              <span class="w-2 h-2 rounded-full bg-indigo-600 dark:bg-indigo-400 animate-pulse"></span>
+              Interactive Operating Systems Lab • 512 KB Simulated RAM
+            </div>
+            <h1 class="text-2xl sm:text-4xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+              Internal vs. External Fragmentation
+            </h1>
+            <p class="text-slate-600 dark:text-slate-300 text-sm sm:text-base leading-relaxed">
+              Memory fragmentation occurs when an Operating System wastes usable RAM during process allocation. Hover over any memory block in the labs below to inspect exact <strong>KB & Hexadecimal addresses</strong>.
+            </p>
+          </div>
+
+          <!-- Global Legend -->
+          <div class="bg-slate-50 dark:bg-slate-950/60 rounded-xl p-4 border border-slate-200 dark:border-slate-800 shrink-0">
+            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2.5">Global Color Legend</div>
+            <div class="grid grid-cols-2 lg:grid-cols-1 gap-2 text-xs font-medium text-slate-700 dark:text-slate-300">
+              <div class="flex items-center gap-2.5">
+                <span class="w-5 h-4 rounded bg-indigo-600 border border-indigo-700 shrink-0"></span>
+                <span>Allocated Process (P1, P2...)</span>
+              </div>
+              <div class="flex items-center gap-2.5">
+                <span class="w-5 h-4 rounded striped-internal border border-red-400 shrink-0"></span>
+                <span>Internal Fragmentation (Trapped)</span>
+              </div>
+              <div class="flex items-center gap-2.5">
+                <span class="w-5 h-4 rounded free-hole-bg border-2 border-dashed border-slate-400 dark:border-slate-600 shrink-0"></span>
+                <span>Free Memory / Contiguous Hole</span>
+              </div>
+              <div class="flex items-center gap-2.5">
+                <span class="w-5 h-4 rounded bg-rose-100 dark:bg-rose-950 border-2 border-rose-500 shrink-0"></span>
+                <span>External Fragmentation Alert</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Mini Visual Comparison Cards -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-5 mt-8">
+          <!-- Internal Card -->
+          <div class="rounded-xl border border-amber-200/80 dark:border-amber-900/60 bg-amber-50/40 dark:bg-amber-950/20 p-5 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">Internal Fragmentation</span>
+              <span class="text-[11px] font-mono font-semibold px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300">Waste INSIDE Block</span>
+            </div>
+            <p class="text-sm text-slate-700 dark:text-slate-300">
+              Happens when a fixed-size partition or page frame is <strong>larger than the process</strong> placed inside it. The unused space is locked inside that block.
+            </p>
+            <div class="font-mono text-xs bg-white dark:bg-slate-900 px-3 py-2 rounded-lg border border-amber-200 dark:border-amber-800/60 text-amber-900 dark:text-amber-300">
+              Waste = Partition Size − Process Size
+            </div>
+          </div>
+
+          <!-- External Card -->
+          <div class="rounded-xl border border-rose-200/80 dark:border-rose-900/60 bg-rose-50/40 dark:bg-rose-950/20 p-5 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400">External Fragmentation</span>
+              <span class="text-[11px] font-mono font-semibold px-2 py-0.5 rounded bg-rose-100 dark:bg-rose-900/50 text-rose-800 dark:text-rose-300">Waste BETWEEN Blocks</span>
+            </div>
+            <p class="text-sm text-slate-700 dark:text-slate-300">
+              Happens in dynamic memory when free space is split into small non-contiguous holes between running processes, blocking larger requests.
+            </p>
+            <div class="font-mono text-xs bg-white dark:bg-slate-900 px-3 py-2 rounded-lg border border-rose-200 dark:border-rose-800/60 text-rose-900 dark:text-rose-300">
+              Total Free RAM ≥ Request, but Max Contiguous Hole &lt; Request
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Interactive SVG Real-World Analogies -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <!-- Internal Analogy: Shipping Box -->
+        <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-800 p-6 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">Real-World Analogy • Internal</span>
+              <span class="text-xs text-slate-400">Fixed Shipping Box</span>
+            </div>
+            <h3 class="text-base sm:text-lg font-bold text-slate-900 dark:text-white mb-1.5">Small Item in a Fixed-Size Box</h3>
+            <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mb-4">
+              A warehouse only uses 128-unit shipping boxes. Packing a 50-unit mug leaves 78 units of empty foam trapped inside—no other customer can use that space.
+            </p>
+          </div>
+          <div class="bg-slate-50 dark:bg-slate-950 rounded-xl p-4 border border-slate-200 dark:border-slate-800 flex items-center justify-center">
+            <svg viewBox="0 0 340 120" class="w-full max-w-sm h-auto">
+              <defs>
+                <pattern id="svgHatch" width="10" height="10" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
+                  <line x1="0" y1="0" x2="0" y2="10" stroke="#ef4444" stroke-width="2.5" stroke-opacity="0.35" />
+                </pattern>
+              </defs>
+              <rect x="15" y="14" width="310" height="92" rx="8" fill="url(#svgHatch)" stroke="#f59e0b" stroke-width="2" stroke-dasharray="6 4" />
+              <rect x="28" y="34" width="88" height="58" rx="6" fill="#4f46e5" stroke="#312e81" stroke-width="2" />
+              <text x="72" y="60" text-anchor="middle" fill="#fff" font-size="11" font-weight="700" font-family="Inter, sans-serif">Item (50)</text>
+              <text x="72" y="75" text-anchor="middle" fill="#c7d2fe" font-size="9.5" font-family="JetBrains Mono, monospace">Process</text>
+              <rect x="136" y="40" width="174" height="44" rx="6" fill="#ffffff" fill-opacity="0.92" stroke="#fca5a5" stroke-width="1.5" />
+              <text x="223" y="59" text-anchor="middle" fill="#b91c1c" font-size="11" font-weight="700" font-family="Inter, sans-serif">78 Units Empty Foam</text>
+              <text x="223" y="74" text-anchor="middle" fill="#991b1b" font-size="9.5" font-family="Inter, sans-serif">Trapped Inside Fixed Box</text>
+            </svg>
+          </div>
+        </div>
+
+        <!-- External Analogy: Curbside Parallel Parking (Interactive!) -->
+        <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-800 p-6 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400">Real-World Analogy • External</span>
+              <button onclick="toggleParkingAnalogy()" id="parking-btn" class="text-xs font-semibold px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 dark:hover:bg-indigo-900 transition cursor-pointer">
+                ⚡ Shift Cars (Compact)
+              </button>
+            </div>
+            <h3 class="text-base sm:text-lg font-bold text-slate-900 dark:text-white mb-1.5">Curbside Parking: 18 ft Free, 15 ft Van Blocked</h3>
+            <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mb-4" id="parking-desc">
+              Three 6 ft gaps between parked cars sum to <strong>18 ft total</strong>, yet a 15 ft van cannot park until the cars shift together (Compaction).
+            </p>
+          </div>
+          <div class="bg-slate-50 dark:bg-slate-950 rounded-xl p-4 border border-slate-200 dark:border-slate-800 flex items-center justify-center">
+            <svg id="parking-svg" viewBox="0 0 340 120" class="w-full max-w-sm h-auto">
+              <!-- Rendered dynamically by JS for interactive compaction -->
+            </svg>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== SECTION 2: INTERACTIVE LAB 1 — INTERNAL FRAGMENTATION ==================== -->
+    <section id="internal-lab" class="scroll-mt-24 bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+      <div class="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 px-6 py-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+          <div class="flex items-center gap-2.5">
+            <span class="flex items-center justify-center w-7 h-7 rounded-lg bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300 font-bold text-sm">1</span>
+            <h2 class="text-lg sm:text-xl font-bold text-slate-900 dark:text-white">Interactive Lab 1: Internal Fragmentation Simulator</h2>
+          </div>
+          <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1">
+            512 KB Simulated RAM • Compare Equal Fixed Partitions, Unequal Fixed Partitions, and Paging (Last-Page Waste).
+          </p>
+        </div>
+
+        <!-- 3 Selectable Memory Modes -->
+        <div class="flex flex-wrap items-center gap-1.5 bg-slate-200/70 dark:bg-slate-800 p-1 rounded-xl">
+          <button onclick="internalLab.setMode('equal')" id="int-tab-equal" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer">Equal Fixed</button>
+          <button onclick="internalLab.setMode('unequal')" id="int-tab-unequal" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer">Unequal Fixed</button>
+          <button onclick="internalLab.setMode('paging')" id="int-tab-paging" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer">Paging (Last-Page)</button>
+        </div>
+      </div>
+
+      <div class="p-6 space-y-6">
+        <!-- Mode Sub-Options Bar -->
+        <div id="int-suboptions" class="flex flex-wrap items-center justify-between gap-3 bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-800/60 rounded-xl px-4 py-2.5 text-xs">
+          <!-- Dynamically populated per mode -->
+        </div>
+
+        <!-- Allocation Controls & Presets -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center bg-slate-50 dark:bg-slate-950/50 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
+          <div class="lg:col-span-7 flex flex-wrap sm:flex-nowrap items-center gap-3">
+            <div class="w-20 shrink-0">
+              <label class="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">Process</label>
+              <input id="int-pid-input" type="text" value="P1" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-xs font-bold text-slate-800 dark:text-white" />
+            </div>
+            <div class="flex-1 min-w-[160px]">
+              <div class="flex justify-between text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                <label for="int-size-slider">Size (1 – 220 KB)</label>
+                <span id="int-size-display" class="font-mono text-indigo-600 dark:text-indigo-400 font-bold">75 KB</span>
+              </div>
+              <input id="int-size-slider" type="range" min="1" max="220" value="75" oninput="document.getElementById('int-size-num').value=this.value; document.getElementById('int-size-display').textContent=this.value+' KB';" class="w-full h-2 bg-slate-200 dark:bg-slate-700 rounded-lg cursor-pointer" />
+            </div>
+            <div class="w-20 shrink-0">
+              <label class="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">KB</label>
+              <input id="int-size-num" type="number" min="1" max="220" value="75" oninput="const v=Math.max(1,Math.min(220,parseInt(this.value)||1)); document.getElementById('int-size-slider').value=v; document.getElementById('int-size-display').textContent=v+' KB';" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-xs font-bold text-slate-800 dark:text-white" />
+            </div>
+            <button onclick="internalLab.allocate()" class="mt-4 sm:mt-0 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition shrink-0 cursor-pointer">
+              + Allocate
+            </button>
+          </div>
+
+          <!-- Quick Presets -->
+          <div class="lg:col-span-5 flex flex-wrap items-center gap-1.5 lg:justify-end border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800 pt-3 lg:pt-0 lg:pl-4">
+            <button onclick="internalLab.preset('tiny')" class="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 hover:bg-amber-50 dark:hover:bg-amber-950/40 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 text-[11px] font-semibold transition cursor-pointer">Tiny = High Waste</button>
+            <button onclick="internalLab.preset('oversized')" class="px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[11px] font-semibold transition cursor-pointer">Oversized Error</button>
+            <button onclick="internalLab.preset('balanced')" class="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 text-[11px] font-semibold transition cursor-pointer">Balanced Load</button>
+            <button onclick="internalLab.reset()" class="px-2.5 py-1.5 rounded-lg bg-slate-200/70 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold transition cursor-pointer">Reset</button>
+          </div>
+        </div>
+
+        <!-- Visual RAM Diagram -->
+        <div>
+          <div class="flex justify-between items-center text-xs text-slate-500 dark:text-slate-400 mb-2">
+            <span id="int-ram-title" class="font-semibold">RAM Partitions (512 KB Total)</span>
+            <span>Hover for Hex Addresses • Click occupied block to free</span>
+          </div>
+          <div id="int-ram-visual" class="grid gap-3">
+            <!-- Rendered by JS -->
+          </div>
+        </div>
+
+        <!-- Stacked Breakdown Bar -->
+        <div class="space-y-1.5">
+          <div class="flex justify-between text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+            <span>Memory Utilization Breakdown (512 KB)</span>
+            <span id="int-bar-legend" class="font-mono">Used: 0% | Internal Waste: 0% | Free: 100%</span>
+          </div>
+          <div class="w-full h-3.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden flex">
+            <div id="int-bar-used" class="mem-block bg-indigo-600 h-full" style="width: 0%"></div>
+            <div id="int-bar-waste" class="mem-block striped-internal border-l border-red-400 h-full" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <!-- Live Metrics + Kernel Console Log -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div class="lg:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div class="bg-slate-50 dark:bg-slate-950/50 rounded-xl p-3.5 border border-slate-200 dark:border-slate-800">
+              <div class="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Used Memory</div>
+              <div id="int-m-used" class="text-lg font-bold font-mono text-indigo-600 dark:text-indigo-400 mt-0.5">0 KB</div>
+            </div>
+            <div class="bg-amber-50/70 dark:bg-amber-950/30 rounded-xl p-3.5 border border-amber-200 dark:border-amber-900/60">
+              <div class="text-[11px] text-amber-800 dark:text-amber-300 font-medium">Internal Waste</div>
+              <div id="int-m-waste" class="text-lg font-bold font-mono text-amber-700 dark:text-amber-400 mt-0.5">0 KB</div>
+              <div id="int-m-waste-pct" class="text-[10px] font-mono text-amber-600 dark:text-amber-500">0% of allocated</div>
+            </div>
+            <div class="bg-slate-50 dark:bg-slate-950/50 rounded-xl p-3.5 border border-slate-200 dark:border-slate-800">
+              <div class="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Free Space</div>
+              <div id="int-m-free" class="text-lg font-bold font-mono text-emerald-600 dark:text-emerald-400 mt-0.5">512 KB</div>
+            </div>
+            <div class="bg-slate-50 dark:bg-slate-950/50 rounded-xl p-3.5 border border-slate-200 dark:border-slate-800">
+              <div class="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Efficiency</div>
+              <div id="int-m-eff" class="text-lg font-bold font-mono text-slate-900 dark:text-white mt-0.5">100%</div>
+              <div class="text-[10px] text-slate-400">Used / Assigned</div>
+            </div>
+          </div>
+
+          <!-- Kernel Console Log -->
+          <div class="lg:col-span-5 bg-slate-900 dark:bg-black rounded-xl border border-slate-700 p-3 flex flex-col h-36">
+            <div class="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-400 pb-1.5 border-b border-slate-800 mb-1.5">
+              <span>OS Kernel Log (Internal Lab)</span>
+              <span class="text-emerald-400">● LIVE</span>
+            </div>
+            <div id="int-console" class="console-scroll overflow-y-auto flex-1 font-mono text-[11px] space-y-1 text-slate-300"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== SECTION 3: INTERACTIVE LAB 2 — EXTERNAL FRAGMENTATION ==================== -->
+    <section id="external-lab" class="scroll-mt-24 bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+      <div class="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 px-6 py-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+          <div class="flex items-center gap-2.5">
+            <span class="flex items-center justify-center w-7 h-7 rounded-lg bg-rose-100 dark:bg-rose-900/50 text-rose-700 dark:text-rose-300 font-bold text-sm">2</span>
+            <h2 class="text-lg sm:text-xl font-bold text-slate-900 dark:text-white">Interactive Lab 2: External Fragmentation & Compaction</h2>
+          </div>
+          <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1">
+            512 KB Dynamic Contiguous RAM • Test First Fit, Best Fit, Worst Fit, and Next Fit with Coalescing & Compaction Cost.
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button onclick="externalLab.compact()" class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition cursor-pointer">
+            ⚡ Compact Memory
+          </button>
+          <button onclick="externalLab.reset()" class="px-3.5 py-2 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 text-xs font-semibold transition cursor-pointer">
+            Reset RAM
+          </button>
+        </div>
+      </div>
+
+      <div class="p-6 space-y-6">
+        <!-- Guided 5-Step Interactive Demo -->
+        <div class="bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/60 rounded-xl p-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="space-y-1">
+              <div class="flex items-center gap-2">
+                <span class="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-600 text-white">Guided 5-Step Demo</span>
+                <span id="ext-demo-step-badge" class="text-xs font-mono font-bold text-indigo-700 dark:text-indigo-300">Step 0 / 5</span>
+              </div>
+              <p id="ext-demo-narrative" class="text-xs sm:text-sm text-slate-700 dark:text-slate-300">
+                Click <strong>Next Step →</strong> to walk through how external fragmentation occurs and how compaction resolves it.
+              </p>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button onclick="externalLab.demoPrev()" class="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-indigo-50 dark:hover:bg-indigo-900/50 transition cursor-pointer">← Prev</button>
+              <button onclick="externalLab.demoNext()" class="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition cursor-pointer">Next Step →</button>
+              <button onclick="externalLab.demoReset()" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-white cursor-pointer">Reset</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Algorithm Selector + Allocation Controls -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center bg-slate-50 dark:bg-slate-950/50 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
+          <div class="lg:col-span-5 flex flex-wrap items-center gap-1.5">
+            <span class="text-xs font-bold text-slate-500 dark:text-slate-400 mr-1">Algorithm:</span>
+            <button onclick="externalLab.setAlgo('first')" id="ext-algo-first" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer">First Fit</button>
+            <button onclick="externalLab.setAlgo('best')" id="ext-algo-best" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer">Best Fit</button>
+            <button onclick="externalLab.setAlgo('worst')" id="ext-algo-worst" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer">Worst Fit</button>
+            <button onclick="externalLab.setAlgo('next')" id="ext-algo-next" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer">Next Fit</button>
+          </div>
+
+          <div class="lg:col-span-7 flex flex-wrap items-center gap-2 lg:justify-end">
+            <div class="flex items-center gap-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1">
+              <input id="ext-size-slider" type="range" min="10" max="300" step="10" value="110" oninput="document.getElementById('ext-size-val').textContent=this.value+' KB'" class="w-24 sm:w-28 h-1.5 cursor-pointer" />
+              <span id="ext-size-val" class="font-mono text-xs font-bold text-indigo-600 dark:text-indigo-400 w-14 text-right">110 KB</span>
+            </div>
+            <button onclick="externalLab.allocate(parseInt(document.getElementById('ext-size-slider').value))" class="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition cursor-pointer">+ Allocate</button>
+            <div class="flex items-center gap-1">
+              <button onclick="externalLab.allocate(60)" class="px-2 py-1.5 rounded-md bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[11px] font-mono font-semibold hover:border-indigo-400 transition cursor-pointer">+60K</button>
+              <button onclick="externalLab.allocate(110)" class="px-2 py-1.5 rounded-md bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[11px] font-mono font-semibold hover:border-indigo-400 transition cursor-pointer">+110K</button>
+              <button onclick="externalLab.allocate(160)" class="px-2 py-1.5 rounded-md bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[11px] font-mono font-semibold hover:border-indigo-400 transition cursor-pointer">+160K</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Inline Alert / Coalescing / Compaction Cost Banner -->
+        <div id="ext-banner" class="hidden rounded-xl px-4 py-3 text-xs sm:text-sm font-medium flex items-start gap-2.5 border"></div>
+
+        <!-- Proportional Horizontal 512 KB RAM Strip + Address Ruler -->
+        <div>
+          <div class="flex justify-between text-[10px] sm:text-xs font-mono text-slate-400 mb-1 px-1">
+            <span>0 KB <span class="hidden sm:inline">(0x0000)</span></span>
+            <span>128 KB <span class="hidden sm:inline">(0x0080)</span></span>
+            <span>256 KB <span class="hidden sm:inline">(0x0100)</span></span>
+            <span>384 KB <span class="hidden sm:inline">(0x0180)</span></span>
+            <span>512 KB <span class="hidden sm:inline">(0x0200)</span></span>
+          </div>
+
+          <!-- Next Fit Rover Pointer Indicator -->
+          <div id="ext-rover-track" class="relative h-4 mb-0.5 hidden">
+            <div id="ext-rover-pin" class="absolute -translate-x-1/2 text-[10px] font-mono font-bold text-indigo-600 dark:text-indigo-400 transition-all duration-300" style="left: 0%">▼ NextFit</div>
+          </div>
+
+          <div id="ext-ram-strip" class="w-full h-24 sm:h-28 bg-slate-100 dark:bg-slate-950 rounded-xl border-2 border-slate-300 dark:border-slate-700 p-1.5 flex gap-1 overflow-hidden shadow-inner">
+            <!-- Rendered by JS -->
+          </div>
+
+          <!-- Active Process Pills (Easy tap-to-free on mobile) -->
+          <div id="ext-proc-pills" class="flex flex-wrap items-center gap-2 mt-3"></div>
+        </div>
+
+        <!-- Live Telemetry & Kernel Event Log -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div class="lg:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div class="bg-slate-50 dark:bg-slate-950/50 rounded-xl p-3.5 border border-slate-200 dark:border-slate-800">
+              <div class="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Total Free RAM</div>
+              <div id="ext-m-free" class="text-lg font-bold font-mono text-emerald-600 dark:text-emerald-400 mt-0.5">512 KB</div>
+            </div>
+            <div class="bg-slate-50 dark:bg-slate-950/50 rounded-xl p-3.5 border border-slate-200 dark:border-slate-800">
+              <div class="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Largest Hole</div>
+              <div id="ext-m-largest" class="text-lg font-bold font-mono text-sky-600 dark:text-sky-400 mt-0.5">512 KB</div>
+            </div>
+            <div class="bg-slate-50 dark:bg-slate-950/50 rounded-xl p-3.5 border border-slate-200 dark:border-slate-800">
+              <div class="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Free Holes</div>
+              <div id="ext-m-holes" class="text-lg font-bold font-mono text-slate-900 dark:text-white mt-0.5">1</div>
+            </div>
+            <div id="ext-frag-card" class="bg-slate-50 dark:bg-slate-950/50 rounded-xl p-3.5 border border-slate-200 dark:border-slate-800">
+              <div class="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Ext. Frag Index</div>
+              <div id="ext-m-index" class="text-lg font-bold font-mono text-emerald-600 dark:text-emerald-400 mt-0.5">0%</div>
+              <div class="text-[10px] text-slate-400">1 − (Max/Free)</div>
+            </div>
+          </div>
+
+          <div class="lg:col-span-5 bg-slate-900 dark:bg-black rounded-xl border border-slate-700 p-3 flex flex-col h-36">
+            <div class="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-400 pb-1.5 border-b border-slate-800 mb-1.5">
+              <span>OS Kernel Log (External Lab)</span>
+              <span class="text-emerald-400">● LIVE</span>
+            </div>
+            <div id="ext-console" class="console-scroll overflow-y-auto flex-1 font-mono text-[11px] space-y-1 text-slate-300"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== SECTION 4: ALLOCATION ALGORITHM ARENA ==================== -->
+    <section id="arena" class="scroll-mt-24 bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+      <div class="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 px-6 py-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <div class="flex items-center gap-2.5">
+            <span class="flex items-center justify-center w-7 h-7 rounded-lg bg-violet-100 dark:bg-violet-900/50 text-violet-700 dark:text-violet-300 font-bold text-sm">3</span>
+            <h2 class="text-lg sm:text-xl font-bold text-slate-900 dark:text-white">Allocation Algorithm Arena (Side-by-Side Race)</h2>
+          </div>
+          <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1">
+            Run the exact same OS memory workload simultaneously across <strong>First Fit</strong>, <strong>Best Fit</strong>, and <strong>Worst Fit</strong> to see why Best Fit isn't always best!
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <select id="arena-workload" onchange="arena.loadWorkload(this.value)" class="px-3 py-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
+            <option value="sliver">Best-Fit Sliver Trap</option>
+            <option value="classic">Classic Fragmentation Trap</option>
+            <option value="heavy">Mixed Heavy Workload</option>
+          </select>
+          <button onclick="arena.step()" class="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition cursor-pointer">Step →</button>
+          <button onclick="arena.runAll()" class="px-3.5 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold transition cursor-pointer">▶ Run All</button>
+          <button onclick="arena.reset()" class="px-3 py-2 rounded-lg bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-xs font-semibold transition cursor-pointer">Reset</button>
+        </div>
+      </div>
+
+      <div class="p-6 space-y-5">
+        <!-- Next Operation Preview -->
+        <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-50 dark:bg-slate-950/60 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-xs">
+          <div>
+            <span class="font-bold text-slate-500 dark:text-slate-400 uppercase mr-2">Next Operation:</span>
+            <span id="arena-next-op" class="font-mono font-bold text-indigo-600 dark:text-indigo-400">Ready</span>
+          </div>
+          <span id="arena-progress" class="font-mono text-slate-500 dark:text-slate-400">Step 0 / 0</span>
+        </div>
+
+        <!-- 3 Stacked Algorithm Tracks -->
+        <div id="arena-tracks" class="space-y-4">
+          <!-- Rendered by JS -->
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== SECTION 5: HOW REAL OSes SOLVE FRAGMENTATION (PAGING VISUALIZER) ==================== -->
+    <section id="paging-solution" class="scroll-mt-24 space-y-6">
+      <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+        <div class="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 px-6 py-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <div class="flex items-center gap-2.5">
+              <span class="flex items-center justify-center w-7 h-7 rounded-lg bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 font-bold text-sm">4</span>
+              <h2 class="text-lg sm:text-xl font-bold text-slate-900 dark:text-white">How Real OSes Solve Fragmentation: Interactive Paging</h2>
+            </div>
+            <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1">
+              Paging splits a process into fixed <strong>32 KB Pages</strong> and scatters them into any non-contiguous free <strong>Physical Frames</strong>—eliminating External Fragmentation completely!
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button onclick="pagingDemo.mapProcess()" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition cursor-pointer">
+              Map Process via Paging
+            </button>
+            <button onclick="pagingDemo.shuffleRAM()" class="px-3 py-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-700 transition cursor-pointer">
+              Shuffle OS Frames
+            </button>
+          </div>
+        </div>
+
+        <div class="p-6 space-y-6">
+          <!-- Process Size Selector -->
+          <div class="flex flex-wrap items-center justify-between gap-4 bg-slate-50 dark:bg-slate-950/50 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
+            <div class="flex flex-wrap items-center gap-3">
+              <span class="text-xs font-bold text-slate-700 dark:text-slate-300">Process Size (Page Size = 32 KB):</span>
+              <input id="paging-slider" type="range" min="20" max="220" value="135" oninput="pagingDemo.setSize(parseInt(this.value))" class="w-36 sm:w-48 h-2 cursor-pointer" />
+              <span id="paging-size-label" class="font-mono text-xs font-bold px-2.5 py-1 rounded bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300">135 KB</span>
+              <div class="flex gap-1">
+                <button onclick="pagingDemo.setSize(100)" class="px-2 py-1 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[11px] font-mono cursor-pointer">100K</button>
+                <button onclick="pagingDemo.setSize(135)" class="px-2 py-1 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[11px] font-mono cursor-pointer">135K</button>
+                <button onclick="pagingDemo.setSize(175)" class="px-2 py-1 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[11px] font-mono cursor-pointer">175K</button>
+              </div>
+            </div>
+            <div id="paging-summary" class="text-xs font-mono text-slate-600 dark:text-slate-400"></div>
+          </div>
+
+          <!-- 3-Column Visual: Logical Memory | Page Table | Physical RAM -->
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <!-- Left: Logical Memory -->
+            <div class="lg:col-span-4 bg-slate-50 dark:bg-slate-950/40 rounded-xl p-4 border border-slate-200 dark:border-slate-800">
+              <h3 class="text-xs font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-400 mb-3">1. Logical Memory (Contiguous View)</h3>
+              <div id="paging-logical" class="space-y-2"></div>
+            </div>
+
+            <!-- Middle: Interactive Page Table -->
+            <div class="lg:col-span-3 bg-slate-50 dark:bg-slate-950/40 rounded-xl p-4 border border-slate-200 dark:border-slate-800">
+              <h3 class="text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400 mb-1">2. Page Table</h3>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400 mb-3">Hover a row to trace mapping</p>
+              <div id="paging-table" class="space-y-1.5"></div>
+            </div>
+
+            <!-- Right: Physical RAM (16 Frames x 32 KB) -->
+            <div class="lg:col-span-5 bg-slate-50 dark:bg-slate-950/40 rounded-xl p-4 border border-slate-200 dark:border-slate-800">
+              <h3 class="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400 mb-3">3. Physical RAM (16 Frames × 32 KB = 512 KB)</h3>
+              <div id="paging-physical" class="grid grid-cols-2 sm:grid-cols-4 gap-2"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Expandable OS Solution Cards -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <details class="group bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 open:ring-2 open:ring-indigo-500/30">
+          <summary class="font-bold text-sm text-slate-900 dark:text-white cursor-pointer flex items-center justify-between">
+            <span>Compaction</span>
+            <span class="text-xs text-indigo-600 dark:text-indigo-400 group-open:rotate-180 transition">▼</span>
+          </summary>
+          <p class="text-xs text-slate-600 dark:text-slate-400 mt-2.5 leading-relaxed">
+            Shuffles allocated processes to one end of RAM to merge scattered holes into one contiguous block. Solves <strong>External Fragmentation</strong>, but requires dynamic relocation hardware and pauses CPU execution (high I/O & copy overhead).
+          </p>
+        </details>
+
+        <details class="group bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 open:ring-2 open:ring-indigo-500/30">
+          <summary class="font-bold text-sm text-slate-900 dark:text-white cursor-pointer flex items-center justify-between">
+            <span>Paging</span>
+            <span class="text-xs text-indigo-600 dark:text-indigo-400 group-open:rotate-180 transition">▼</span>
+          </summary>
+          <p class="text-xs text-slate-600 dark:text-slate-400 mt-2.5 leading-relaxed">
+            Divides logical memory into fixed Pages and physical RAM into equal Frames. Completely eliminates <strong>External Fragmentation</strong>; only introduces minor <strong>Internal Fragmentation</strong> in the last page (avg: Page Size / 2).
+          </p>
+        </details>
+
+        <details class="group bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 open:ring-2 open:ring-indigo-500/30">
+          <summary class="font-bold text-sm text-slate-900 dark:text-white cursor-pointer flex items-center justify-between">
+            <span>Segmentation</span>
+            <span class="text-xs text-indigo-600 dark:text-indigo-400 group-open:rotate-180 transition">▼</span>
+          </summary>
+          <p class="text-xs text-slate-600 dark:text-slate-400 mt-2.5 leading-relaxed">
+            Splits a program by logical units (Code, Stack, Heap) of variable sizes. Eliminates <strong>Internal Fragmentation</strong>, but because segments vary in size, it still suffers from <strong>External Fragmentation</strong>.
+          </p>
+        </details>
+
+        <details class="group bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 open:ring-2 open:ring-indigo-500/30">
+          <summary class="font-bold text-sm text-slate-900 dark:text-white cursor-pointer flex items-center justify-between">
+            <span>Buddy System</span>
+            <span class="text-xs text-indigo-600 dark:text-indigo-400 group-open:rotate-180 transition">▼</span>
+          </summary>
+          <p class="text-xs text-slate-600 dark:text-slate-400 mt-2.5 leading-relaxed">
+            Allocates memory in power-of-2 blocks (e.g., 32, 64, 128 KB) and splits/coalesces "buddy" pairs rapidly. Used in the Linux kernel; minimizes external fragmentation at the cost of some internal fragmentation.
+          </p>
+        </details>
+      </div>
+    </section>
+
+    <!-- ==================== SECTION 6: EXAM-READY COMPARISON MATRIX ==================== -->
+    <section id="comparison" class="scroll-mt-24 bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+      <div class="px-6 py-5 border-b border-slate-200 dark:border-slate-800">
+        <h2 class="text-lg sm:text-xl font-bold text-slate-900 dark:text-white">Exam-Ready Comparison Matrix</h2>
+        <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1">Quick-reference sheet covering every major Operating Systems exam dimension.</p>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-xs sm:text-sm">
+          <thead>
+            <tr class="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              <th class="py-3.5 px-5 font-bold">Dimension</th>
+              <th class="py-3.5 px-5 font-bold text-amber-700 dark:text-amber-400">Internal Fragmentation</th>
+              <th class="py-3.5 px-5 font-bold text-rose-700 dark:text-rose-400">External Fragmentation</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200 dark:divide-slate-800 text-slate-700 dark:text-slate-300">
+            <tr class="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+              <td class="py-3.5 px-5 font-semibold text-slate-900 dark:text-white">Definition</td>
+              <td class="py-3.5 px-5">Wasted memory trapped <strong>inside</strong> an allocated fixed-size block.</td>
+              <td class="py-3.5 px-5">Total free memory is sufficient, but scattered into non-contiguous holes.</td>
+            </tr>
+            <tr class="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+              <td class="py-3.5 px-5 font-semibold text-slate-900 dark:text-white">Partitioning Type</td>
+              <td class="py-3.5 px-5"><span class="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 font-semibold text-xs">Fixed-Size Partitioning</span></td>
+              <td class="py-3.5 px-5"><span class="px-2 py-0.5 rounded bg-rose-100 dark:bg-rose-950 text-rose-800 dark:text-rose-300 font-semibold text-xs">Dynamic / Variable-Size</span></td>
+            </tr>
+            <tr class="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+              <td class="py-3.5 px-5 font-semibold text-slate-900 dark:text-white">Root Cause</td>
+              <td class="py-3.5 px-5">Assigned block size exceeds the process's actual memory request.</td>
+              <td class="py-3.5 px-5">Frequent loading & termination of variable-sized processes creates gaps.</td>
+            </tr>
+            <tr class="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+              <td class="py-3.5 px-5 font-semibold text-slate-900 dark:text-white">Location of Waste</td>
+              <td class="py-3.5 px-5">Inside an allocated partition/frame (unusable by other processes).</td>
+              <td class="py-3.5 px-5">Outside allocated blocks (between active processes in RAM).</td>
+            </tr>
+            <tr class="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+              <td class="py-3.5 px-5 font-semibold text-slate-900 dark:text-white">Paging vs. Segmentation</td>
+              <td class="py-3.5 px-5">Occurs in <strong>Paging</strong> (only in the last page of a process).</td>
+              <td class="py-3.5 px-5">Occurs in <strong>Segmentation</strong> (variable-sized segments).</td>
+            </tr>
+            <tr class="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+              <td class="py-3.5 px-5 font-semibold text-slate-900 dark:text-white">Impact on Allocation</td>
+              <td class="py-3.5 px-5">Reduces effective RAM capacity; oversized processes cannot fit at all.</td>
+              <td class="py-3.5 px-5">Causes allocation failures even when total free RAM is plentiful.</td>
+            </tr>
+            <tr class="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+              <td class="py-3.5 px-5 font-semibold text-slate-900 dark:text-white">Primary Solutions</td>
+              <td class="py-3.5 px-5">Dynamic partitioning, Best-Fit unequal partitions, smaller page sizes.</td>
+              <td class="py-3.5 px-5"><strong>Compaction</strong> (defragmentation) and <strong>Paging</strong>.</td>
+            </tr>
+            <tr class="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+              <td class="py-3.5 px-5 font-semibold text-slate-900 dark:text-white">Real-World Analogy</td>
+              <td class="py-3.5 px-5">Small coffee mug packed inside a giant fixed-size shipping box.</td>
+              <td class="py-3.5 px-5">Scattered 6 ft parking spots totaling 18 ft that cannot fit a 15 ft van.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ==================== SECTION 7: INTERACTIVE OS MASTERY QUIZ ==================== -->
+    <section id="quiz" class="scroll-mt-24 bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-800 p-6 sm:p-8">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+        <div>
+          <h2 class="text-xl font-bold text-slate-900 dark:text-white">OS Mastery Quiz (Conceptual & Numerical)</h2>
+          <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-400">6 university-level Operating Systems questions with step-by-step explanations.</p>
+        </div>
+        <div class="flex items-center gap-3">
+          <span id="quiz-score-badge" class="text-xs font-mono font-bold px-3 py-1.5 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">Score: 0 / 6</span>
+          <button onclick="quiz.reset()" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 transition cursor-pointer">Reset Quiz</button>
+        </div>
+      </div>
+
+      <!-- Progress Bar -->
+      <div class="w-full h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden mb-6">
+        <div id="quiz-progress-bar" class="mem-block h-full bg-indigo-600" style="width: 0%"></div>
+      </div>
+
+      <div id="quiz-container" class="space-y-5"></div>
+    </section>
+
+    <!-- ==================== GITHUB-READY EDUCATIONAL FOOTER ==================== -->
+    <footer class="border-t border-slate-200 dark:border-slate-800 pt-8 pb-10 text-center space-y-3">
+      <div class="flex flex-wrap items-center justify-center gap-3 text-xs font-semibold">
+        <a href="https://github.com/yourusername/os-memory-lab" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-800 text-white hover:bg-indigo-600 transition">
+          <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.7 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.05 11.05 0 0 1 5.8 0c2.21-1.49 3.18-1.18 3.18-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.43-2.7 5.41-5.27 5.69.41.36.78 1.07.78 2.15 0 1.55-.01 2.8-.01 3.18 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+          <span>GitHub Repository (Edit Link)</span>
+        </a>
+        <span class="px-3 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+          MIT License
+        </span>
+      </div>
+      <p class="text-xs text-slate-500 dark:text-slate-400">
+        OS Memory Lab • Open-Source Interactive Educational Tool for Computer Science Students
+      </p>
+    </footer>
+  </main>
+
+  <!-- ==================== JAVASCRIPT ENGINE ==================== -->
+  <script>
+    /* ==========================================================================
+       UTILITIES: THEME, HEX ADDRESSES, COLORS, GLOBAL TOOLTIP
+       ========================================================================== */
+    const PROC_COLORS = [
+      { bg: 'bg-indigo-600', border: 'border-indigo-700', hex: '#4f46e5' },
+      { bg: 'bg-teal-600', border: 'border-teal-700', hex: '#0d9488' },
+      { bg: 'bg-violet-600', border: 'border-violet-700', hex: '#7c3aed' },
+      { bg: 'bg-sky-600', border: 'border-sky-700', hex: '#0284c7' },
+      { bg: 'bg-emerald-600', border: 'border-emerald-700', hex: '#059669' },
+      { bg: 'bg-fuchsia-600', border: 'border-fuchsia-700', hex: '#c026d3' },
+    ];
+
+    function toHexAddr(kb) {
+      return '0x' + Math.max(0, Math.floor(kb)).toString(16).toUpperCase().padStart(4, '0');
+    }
+
+    function updateThemeUI() {
+      const isDark = document.documentElement.classList.contains('dark');
+      document.getElementById('theme-icon').textContent = isDark ? '☀️' : '🌙';
+      document.getElementById('theme-label').textContent = isDark ? 'Light' : 'Dark';
+    }
+
+    function toggleTheme() {
+      const isDark = document.documentElement.classList.toggle('dark');
+      localStorage.setItem('os-lab-theme', isDark ? 'dark' : 'light');
+      updateThemeUI();
+    }
+
+    // Global Hover Tooltip
+    const tooltipEl = document.getElementById('global-tooltip');
+    function showTooltip(e, html) {
+      tooltipEl.innerHTML = html;
+      tooltipEl.classList.remove('hidden');
+      moveTooltip(e);
+    }
+    function moveTooltip(e) {
+      const pad = 14;
+      let x = e.clientX + pad;
+      let y = e.clientY + pad;
+      const rect = tooltipEl.getBoundingClientRect();
+      if (x + rect.width > window.innerWidth - 10) x = e.clientX - rect.width - pad;
+      if (y + rect.height > window.innerHeight - 10) y = e.clientY - rect.height - pad;
+      tooltipEl.style.left = `${x}px`;
+      tooltipEl.style.top = `${y}px`;
+    }
+    function hideTooltip() {
+      tooltipEl.classList.add('hidden');
+    }
+
+    function bindTooltip(el, html) {
+      el.addEventListener('mouseenter', (e) => showTooltip(e, html));
+      el.addEventListener('mousemove', moveTooltip);
+      el.addEventListener('mouseleave', hideTooltip);
+    }
+
+    function appendLog(containerId, msg, type = 'info') {
+      const el = document.getElementById(containerId);
+      const time = new Date().toLocaleTimeString([], { hour12: false, minute: '2-digit', second: '2-digit' });
+      const color = type === 'error' ? 'text-rose-400' : type === 'success' ? 'text-emerald-400' : type === 'warn' ? 'text-amber-300' : 'text-sky-300';
+      const line = document.createElement('div');
+      line.innerHTML = `<span class="text-slate-500">[${time}]</span> <span class="${color}">${msg}</span>`;
+      el.prepend(line);
+    }
+
+    /* ==========================================================================
+       SECTION 1: INTERACTIVE PARKING ANALOGY SVG
+       ========================================================================== */
+    let parkingCompacted = false;
+    function renderParkingAnalogy() {
+      const svg = document.getElementById('parking-svg');
+      const btn = document.getElementById('parking-btn');
+      const desc = document.getElementById('parking-desc');
+
+      if (!parkingCompacted) {
+        btn.textContent = '⚡ Shift Cars (Compact)';
+        desc.innerHTML = 'Three 6 ft gaps between parked cars sum to <strong>18 ft total</strong>, yet a 15 ft van cannot park until the cars shift together (Compaction).';
+        svg.innerHTML = `
+          <rect x="8" y="12" width="324" height="44" rx="6" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+          <rect x="14" y="18" width="52" height="32" rx="5" fill="#4f46e5"/><text x="40" y="38" text-anchor="middle" fill="#fff" font-size="10" font-weight="700">Car 1</text>
+          <rect x="70" y="18" width="48" height="32" rx="5" fill="#fff1f2" stroke="#f43f5e" stroke-dasharray="4 3"/><text x="94" y="38" text-anchor="middle" fill="#be123c" font-size="9.5" font-weight="700">6 ft</text>
+          <rect x="122" y="18" width="52" height="32" rx="5" fill="#0d9488"/><text x="148" y="38" text-anchor="middle" fill="#fff" font-size="10" font-weight="700">Car 2</text>
+          <rect x="178" y="18" width="48" height="32" rx="5" fill="#fff1f2" stroke="#f43f5e" stroke-dasharray="4 3"/><text x="202" y="38" text-anchor="middle" fill="#be123c" font-size="9.5" font-weight="700">6 ft</text>
+          <rect x="230" y="18" width="46" height="32" rx="5" fill="#7c3aed"/><text x="253" y="38" text-anchor="middle" fill="#fff" font-size="10" font-weight="700">Car 3</text>
+          <rect x="280" y="18" width="46" height="32" rx="5" fill="#fff1f2" stroke="#f43f5e" stroke-dasharray="4 3"/><text x="303" y="38" text-anchor="middle" fill="#be123c" font-size="9.5" font-weight="700">6 ft</text>
+          <rect x="75" y="72" width="190" height="36" rx="7" fill="#fef2f2" stroke="#ef4444" stroke-width="2"/>
+          <text x="170" y="88" text-anchor="middle" fill="#b91c1c" font-size="10.5" font-weight="700">15 ft Van Waiting</text>
+          <text x="170" y="101" text-anchor="middle" fill="#dc2626" font-size="9">✗ Blocked! Max contiguous gap is 6 ft</text>
+        `;
+      } else {
+        btn.textContent = '↺ Scatter Cars Again';
+        desc.innerHTML = '<strong>Compacted!</strong> Cars shifted left, merging the three 6 ft gaps into one <strong>18 ft contiguous space</strong>—now the 15 ft van parks easily!';
+        svg.innerHTML = `
+          <rect x="8" y="12" width="324" height="44" rx="6" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+          <rect x="14" y="18" width="52" height="32" rx="5" fill="#4f46e5"/><text x="40" y="38" text-anchor="middle" fill="#fff" font-size="10" font-weight="700">Car 1</text>
+          <rect x="69" y="18" width="52" height="32" rx="5" fill="#0d9488"/><text x="95" y="38" text-anchor="middle" fill="#fff" font-size="10" font-weight="700">Car 2</text>
+          <rect x="124" y="18" width="46" height="32" rx="5" fill="#7c3aed"/><text x="147" y="38" text-anchor="middle" fill="#fff" font-size="10" font-weight="700">Car 3</text>
+          <rect x="174" y="18" width="126" height="32" rx="5" fill="#059669"/><text x="237" y="38" text-anchor="middle" fill="#fff" font-size="10.5" font-weight="700">15 ft Van Parked! ✓</text>
+          <rect x="303" y="18" width="23" height="32" rx="4" fill="#ecfdf5" stroke="#10b981" stroke-dasharray="3 2"/><text x="314" y="37" text-anchor="middle" fill="#047857" font-size="8.5" font-weight="700">3ft</text>
+          <rect x="85" y="72" width="170" height="34" rx="7" fill="#ecfdf5" stroke="#10b981" stroke-width="1.5"/>
+          <text x="170" y="93" text-anchor="middle" fill="#047857" font-size="10.5" font-weight="700">✓ Contiguous Space Created</text>
+        `;
+      }
+    }
+    function toggleParkingAnalogy() {
+      parkingCompacted = !parkingCompacted;
+      renderParkingAnalogy();
+    }
+
+    /* ==========================================================================
+       SECTION 2: INTERNAL FRAGMENTATION SIMULATOR (512 KB, 3 MODES)
+       ========================================================================== */
+    const internalLab = (() => {
+      const TOTAL_RAM = 512;
+      let mode = 'equal'; // 'equal' | 'unequal' | 'paging'
+      let equalCount = 4; // 4x128 or 8x64
+      let pageSize = 32;  // 16 | 32 | 64
+      let nextPid = 1;
+      let partitions = []; // { start, size, proc: null | { id, size, colorIdx } }
+      let frames = [];     // paging mode: { index, start, size, procId, usedInFrame, colorIdx, isLast }
+
+      function initMemory() {
+        nextPid = 1;
+        document.getElementById('int-pid-input').value = 'P1';
+        if (mode === 'equal') {
+          const pSize = TOTAL_RAM / equalCount;
+          partitions = Array.from({ length: equalCount }, (_, i) => ({
+            start: i * pSize,
+            size: pSize,
+            proc: null,
+          }));
+        } else if (mode === 'unequal') {
+          const sizes = [64, 128, 128, 192];
+          let addr = 0;
+          partitions = sizes.map(s => {
+            const obj = { start: addr, size: s, proc: null };
+            addr += s;
+            return obj;
+          });
+        } else {
+          const count = TOTAL_RAM / pageSize;
+          frames = Array.from({ length: count }, (_, i) => ({
+            index: i,
+            start: i * pageSize,
+            size: pageSize,
+            procId: null,
+            usedInFrame: 0,
+            colorIdx: 0,
+            isLast: false,
+          }));
+        }
+      }
+
+      function setMode(newMode) {
+        mode = newMode;
+        initMemory();
+        appendLog('int-console', `Switched mode to [${newMode.toUpperCase()}] (512 KB RAM reset).`, 'info');
+        render();
+      }
+
+      function setEqualCount(c) {
+        equalCount = c;
+        initMemory();
+        appendLog('int-console', `Configured Equal Fixed Partitions: ${c} × ${TOTAL_RAM / c} KB.`, 'info');
+        render();
+      }
+
+      function setPageSize(ps) {
+        pageSize = ps;
+        initMemory();
+        appendLog('int-console', `Configured Paging Frame Size: ${ps} KB (${TOTAL_RAM / ps} frames). Avg expected waste = ${ps / 2} KB/process.`, 'info');
+        render();
+      }
+
+      function allocate(customSize = null, customId = null) {
+        const size = customSize !== null ? customSize : (parseInt(document.getElementById('int-size-num').value) || 1);
+        const pidInput = document.getElementById('int-pid-input');
+        const pid = customId || (pidInput.value.trim() || `P${nextPid}`);
+        const colorIdx = (nextPid - 1) % PROC_COLORS.length;
+
+        if (mode === 'equal' || mode === 'unequal') {
+          const maxPart = Math.max(...partitions.map(p => p.size));
+          if (size > maxPart) {
+            appendLog('int-console', `ERROR: ${pid} (${size} KB) exceeds largest partition (${maxPart} KB). Allocation rejected!`, 'error');
+            return false;
+          }
+
+          let targetIdx = -1;
+          if (mode === 'equal') {
+            targetIdx = partitions.findIndex(p => !p.proc && p.size >= size);
+          } else {
+            // Best-Fit into unequal fixed partitions to minimize internal waste
+            let bestDiff = Infinity;
+            partitions.forEach((p, idx) => {
+              if (!p.proc && p.size >= size && (p.size - size) < bestDiff) {
+                bestDiff = p.size - size;
+                targetIdx = idx;
+              }
+            });
+          }
+
+          if (targetIdx === -1) {
+            appendLog('int-console', `ERROR: No free partition large enough for ${pid} (${size} KB). Free a partition first.`, 'error');
+            return false;
+          }
+
+          const p = partitions[targetIdx];
+          p.proc = { id: pid, size, colorIdx };
+          const waste = p.size - size;
+          nextPid++;
+          pidInput.value = `P${nextPid}`;
+          appendLog('int-console', `ALLOC ${pid} (${size} KB) -> Partition ${targetIdx + 1} [${toHexAddr(p.start)}-${toHexAddr(p.start + p.size - 1)}]. Internal Waste: ${waste} KB.`, waste > 0 ? 'warn' : 'success');
+          render();
+          return true;
+        } else {
+          // Paging Mode
+          const neededFrames = Math.ceil(size / pageSize);
+          const freeFrames = frames.filter(f => !f.procId);
+          if (neededFrames > freeFrames.length) {
+            appendLog('int-console', `ERROR: ${pid} (${size} KB) needs ${neededFrames} frames, only ${freeFrames.length} free.`, 'error');
+            return false;
+          }
+          let remaining = size;
+          for (let i = 0; i < neededFrames; i++) {
+            const f = freeFrames[i];
+            const used = Math.min(pageSize, remaining);
+            f.procId = pid;
+            f.usedInFrame = used;
+            f.colorIdx = colorIdx;
+            f.isLast = (i === neededFrames - 1);
+            remaining -= used;
+          }
+          const lastWaste = (neededFrames * pageSize) - size;
+          nextPid++;
+          pidInput.value = `P${nextPid}`;
+          appendLog('int-console', `PAGING ${pid} (${size} KB) -> ${neededFrames} frames (${pageSize} KB each). Last-page waste: ${lastWaste} KB.`, lastWaste > 0 ? 'warn' : 'success');
+          render();
+          return true;
+        }
+      }
+
+      function deallocatePartition(idx) {
+        const p = partitions[idx];
+        if (!p || !p.proc) return;
+        appendLog('int-console', `FREE ${p.proc.id} (${p.proc.size} KB) from Partition ${idx + 1}.`, 'info');
+        p.proc = null;
+        hideTooltip();
+        render();
+      }
+
+      function deallocatePagedProc(procId) {
+        let count = 0;
+        frames.forEach(f => {
+          if (f.procId === procId) {
+            f.procId = null;
+            f.usedInFrame = 0;
+            f.isLast = false;
+            count++;
+          }
+        });
+        appendLog('int-console', `FREE ${procId} (${count} frames released).`, 'info');
+        hideTooltip();
+        render();
+      }
+
+      function preset(type) {
+        initMemory();
+        if (type === 'tiny') {
+          allocate(18, 'P1');
+          allocate(24, 'P2');
+          allocate(15, 'P3');
+          appendLog('int-console', 'PRESET: Tiny processes cause severe Internal Fragmentation!', 'warn');
+        } else if (type === 'oversized') {
+          allocate(60, 'P1');
+          allocate(210, 'P2');
+        } else if (type === 'balanced') {
+          if (mode === 'unequal') {
+            allocate(58, 'P1');
+            allocate(120, 'P2');
+            allocate(180, 'P3');
+          } else {
+            allocate(110, 'P1');
+            allocate(96, 'P2');
+            allocate(60, 'P3');
+          }
+        }
+      }
+
+      function reset() {
+        initMemory();
+        appendLog('int-console', 'RAM cleared (512 KB free).', 'info');
+        render();
+      }
+
+      function render() {
+        // Update Mode Tabs
+        ['equal', 'unequal', 'paging'].forEach(m => {
+          const btn = document.getElementById(`int-tab-${m}`);
+          if (m === mode) {
+            btn.className = 'px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs';
+          } else {
+            btn.className = 'px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white';
+          }
+        });
+
+        // Suboptions bar
+        const sub = document.getElementById('int-suboptions');
+        if (mode === 'equal') {
+          sub.innerHTML = `
+            <span class="font-medium text-indigo-900 dark:text-indigo-200">Equal Fixed Partitions: Every partition has the exact same size.</span>
+            <div class="flex items-center gap-1.5">
+              <button onclick="internalLab.setEqualCount(4)" class="px-2.5 py-1 rounded-md font-mono font-semibold cursor-pointer ${equalCount === 4 ? 'bg-indigo-600 text-white' : 'bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800'}">4 × 128 KB</button>
+              <button onclick="internalLab.setEqualCount(8)" class="px-2.5 py-1 rounded-md font-mono font-semibold cursor-pointer ${equalCount === 8 ? 'bg-indigo-600 text-white' : 'bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800'}">8 × 64 KB</button>
+            </div>
+          `;
+        } else if (mode === 'unequal') {
+          sub.innerHTML = `
+            <span class="font-medium text-indigo-900 dark:text-indigo-200">Unequal Fixed Partitions (64 KB, 128 KB, 128 KB, 192 KB): Uses <strong>Best-Fit</strong> to place each process in the smallest partition that fits.</span>
+          `;
+        } else {
+          sub.innerHTML = `
+            <span class="font-medium text-indigo-900 dark:text-indigo-200">Paging Mode: Only the <strong>last frame</strong> of a process suffers waste. Avg Expected Waste = <strong class="font-mono">${pageSize / 2} KB</strong>/process.</span>
+            <div class="flex items-center gap-1.5">
+              <span class="text-slate-500 dark:text-slate-400">Page Size:</span>
+              ${[16, 32, 64].map(ps => `<button onclick="internalLab.setPageSize(${ps})" class="px-2.5 py-1 rounded-md font-mono font-semibold cursor-pointer ${pageSize === ps ? 'bg-indigo-600 text-white' : 'bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800'}">${ps} KB</button>`).join('')}
+            </div>
+          `;
+        }
+
+        const visual = document.getElementById('int-ram-visual');
+        visual.innerHTML = '';
+
+        let totalUsed = 0;
+        let totalWaste = 0;
+        let totalAssigned = 0;
+
+        if (mode === 'equal' || mode === 'unequal') {
+          visual.className = equalCount === 8 && mode === 'equal'
+            ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3'
+            : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5';
+
+          partitions.forEach((p, idx) => {
+            const card = document.createElement('div');
+            const endAddr = p.start + p.size - 1;
+            if (p.proc) {
+              const waste = p.size - p.proc.size;
+              totalUsed += p.proc.size;
+              totalWaste += waste;
+              totalAssigned += p.size;
+              const col = PROC_COLORS[p.proc.colorIdx];
+              const usedPct = (p.proc.size / p.size) * 100;
+              const wastePct = (waste / p.size) * 100;
+
+              card.className = 'rounded-xl border-2 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 p-3 cursor-pointer hover:border-indigo-500 transition shadow-2xs';
+              card.onclick = () => deallocatePartition(idx);
+              card.innerHTML = `
+                <div class="flex justify-between items-center text-[11px] mb-1.5">
+                  <span class="font-bold text-slate-700 dark:text-slate-200">Partition ${idx + 1}</span>
+                  <span class="font-mono text-slate-400">${p.size} KB</span>
+                </div>
+                <div class="w-full h-14 rounded-lg overflow-hidden border border-slate-300 dark:border-slate-700 flex">
+                  <div class="mem-block ${col.bg} text-white flex flex-col items-center justify-center overflow-hidden px-1" style="width:${usedPct}%">
+                    <span class="text-xs font-bold truncate">${p.proc.id}</span>
+                    <span class="text-[10px] font-mono opacity-90 truncate">${p.proc.size}K</span>
+                  </div>
+                  ${waste > 0 ? `
+                  <div class="mem-block striped-internal border-l border-red-400 flex flex-col items-center justify-center overflow-hidden px-1" style="width:${wastePct}%">
+                    <span class="text-[10px] font-mono font-bold text-red-700 dark:text-red-300 truncate">${waste}K</span>
+                  </div>` : ''}
+                </div>
+                <div class="flex justify-between items-center mt-2 text-[10px] font-mono">
+                  <span class="text-slate-400">${toHexAddr(p.start)}–${toHexAddr(endAddr)}</span>
+                  <span class="text-amber-700 dark:text-amber-400 font-semibold">Waste: ${waste}K</span>
+                </div>
+              `;
+              bindTooltip(card, `
+                <div class="font-bold text-indigo-300 mb-1">Partition ${idx + 1} (${p.proc.id})</div>
+                <div class="font-mono text-[11px] space-y-0.5">
+                  <div>Address: ${p.start}–${endAddr + 1} KB (${toHexAddr(p.start)}–${toHexAddr(endAddr)})</div>
+                  <div>Partition Size: ${p.size} KB</div>
+                  <div>Process Size: ${p.proc.size} KB</div>
+                  <div class="text-amber-300">Internal Waste: ${waste} KB</div>
+                </div>
+              `);
+            } else {
+              card.className = 'rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 free-hole-bg p-3 flex flex-col justify-between';
+              card.innerHTML = `
+                <div class="flex justify-between items-center text-[11px] mb-1.5">
+                  <span class="font-bold text-slate-600 dark:text-slate-400">Partition ${idx + 1}</span>
+                  <span class="font-mono text-emerald-600 dark:text-emerald-400">${p.size} KB</span>
+                </div>
+                <div class="w-full h-14 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 flex items-center justify-center text-xs font-semibold text-slate-400">Free</div>
+                <div class="mt-2 text-[10px] font-mono text-slate-400">${toHexAddr(p.start)}–${toHexAddr(endAddr)}</div>
+              `;
+              bindTooltip(card, `
+                <div class="font-bold text-emerald-300 mb-1">Free Partition ${idx + 1}</div>
+                <div class="font-mono text-[11px]">Address: ${p.start}–${endAddr + 1} KB (${toHexAddr(p.start)}–${toHexAddr(endAddr)})<br/>Capacity: ${p.size} KB</div>
+              `);
+            }
+            visual.appendChild(card);
+          });
+        } else {
+          // Paging Mode Grid
+          visual.className = pageSize === 16
+            ? 'grid grid-cols-4 sm:grid-cols-8 gap-2'
+            : pageSize === 32
+              ? 'grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5'
+              : 'grid grid-cols-2 sm:grid-cols-4 gap-3';
+
+          frames.forEach(f => {
+            const box = document.createElement('div');
+            const endAddr = f.start + f.size - 1;
+            if (f.procId) {
+              const waste = f.size - f.usedInFrame;
+              totalUsed += f.usedInFrame;
+              totalWaste += waste;
+              totalAssigned += f.size;
+              const col = PROC_COLORS[f.colorIdx];
+              const usedPct = (f.usedInFrame / f.size) * 100;
+              const wastePct = (waste / f.size) * 100;
+
+              box.className = 'rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 p-1.5 cursor-pointer hover:border-indigo-500 transition';
+              box.onclick = () => deallocatePagedProc(f.procId);
+              box.innerHTML = `
+                <div class="flex justify-between text-[9px] font-mono text-slate-400 mb-1">
+                  <span>F${f.index}</span>
+                  <span>${f.procId}</span>
+                </div>
+                <div class="w-full h-9 rounded overflow-hidden flex border border-slate-300 dark:border-slate-700">
+                  <div class="${col.bg} text-white flex items-center justify-center text-[9px] font-mono font-bold" style="width:${usedPct}%">${f.usedInFrame}K</div>
+                  ${waste > 0 ? `<div class="striped-internal border-l border-red-400 flex items-center justify-center text-[9px] font-mono font-bold text-red-700 dark:text-red-300" style="width:${wastePct}%">${waste}K</div>` : ''}
+                </div>
+              `;
+              bindTooltip(box, `
+                <div class="font-bold text-indigo-300 mb-1">Frame ${f.index} (${f.procId}${f.isLast ? ' • Last Page' : ''})</div>
+                <div class="font-mono text-[11px]">
+                  Address: ${f.start}–${endAddr + 1} KB (${toHexAddr(f.start)}–${toHexAddr(endAddr)})<br/>
+                  Used: ${f.usedInFrame} KB / ${f.size} KB<br/>
+                  <span class="text-amber-300">Internal Waste: ${waste} KB</span>
+                </div>
+              `);
+            } else {
+              box.className = 'rounded-lg border border-dashed border-slate-300 dark:border-slate-700 free-hole-bg p-1.5';
+              box.innerHTML = `
+                <div class="text-[9px] font-mono text-slate-400 mb-1">F${f.index}</div>
+                <div class="w-full h-9 rounded flex items-center justify-center text-[10px] font-mono text-slate-400">Free</div>
+              `;
+              bindTooltip(box, `<div class="font-mono text-[11px]">Free Frame ${f.index} (${toHexAddr(f.start)}–${toHexAddr(endAddr)}) • ${f.size} KB</div>`);
+            }
+            visual.appendChild(box);
+          });
+        }
+
+        // Update Metrics & Stacked Bar
+        const freeSpace = TOTAL_RAM - totalAssigned;
+        const wastePctOfAlloc = totalAssigned > 0 ? Math.round((totalWaste / totalAssigned) * 100) : 0;
+        const efficiency = totalAssigned > 0 ? Math.round((totalUsed / totalAssigned) * 100) : 100;
+
+        document.getElementById('int-m-used').textContent = `${totalUsed} KB`;
+        document.getElementById('int-m-waste').textContent = `${totalWaste} KB`;
+        document.getElementById('int-m-waste-pct').textContent = `${wastePctOfAlloc}% of allocated`;
+        document.getElementById('int-m-free').textContent = `${freeSpace} KB`;
+        document.getElementById('int-m-eff').textContent = `${efficiency}%`;
+
+        const usedBarPct = (totalUsed / TOTAL_RAM) * 100;
+        const wasteBarPct = (totalWaste / TOTAL_RAM) * 100;
+        const freeBarPct = Math.max(0, 100 - usedBarPct - wasteBarPct);
+        document.getElementById('int-bar-used').style.width = `${usedBarPct}%`;
+        document.getElementById('int-bar-waste').style.width = `${wasteBarPct}%`;
+        document.getElementById('int-bar-legend').textContent = `Used: ${Math.round(usedBarPct)}% | Internal Waste: ${Math.round(wasteBarPct)}% | Free: ${Math.round(freeBarPct)}%`;
+      }
+
+      initMemory();
+      return { setMode, setEqualCount, setPageSize, allocate, preset, reset, render };
+    })();
+
+    /* ==========================================================================
+       SECTION 3: EXTERNAL FRAGMENTATION & COMPACTION SIMULATOR (512 KB)
+       ========================================================================== */
+    const externalLab = (() => {
+      const TOTAL_RAM = 512;
+      let algo = 'first'; // 'first' | 'best' | 'worst' | 'next'
+      let nextPid = 1;
+      let nextFitOffset = 0; // KB offset for Next Fit rover
+      let blocks = [{ type: 'hole', size: TOTAL_RAM }];
+      let demoStep = 0;
+
+      function showBanner(msg, type = 'info') {
+        const el = document.getElementById('ext-banner');
+        el.className = 'rounded-xl px-4 py-3 text-xs sm:text-sm font-medium flex items-start gap-2.5 border';
+        if (type === 'error') el.classList.add('bg-rose-50', 'dark:bg-rose-950/40', 'text-rose-800', 'dark:text-rose-200', 'border-rose-300', 'dark:border-rose-800');
+        else if (type === 'success') el.classList.add('bg-emerald-50', 'dark:bg-emerald-950/40', 'text-emerald-800', 'dark:text-emerald-200', 'border-emerald-300', 'dark:border-emerald-800');
+        else el.classList.add('bg-indigo-50', 'dark:bg-indigo-950/40', 'text-indigo-800', 'dark:text-indigo-200', 'border-indigo-200', 'dark:border-indigo-800');
+        el.innerHTML = msg;
+      }
+
+      function hideBanner() {
+        document.getElementById('ext-banner').classList.add('hidden');
+      }
+
+      function computeAddresses() {
+        let addr = 0;
+        return blocks.map(b => {
+          const item = { ...b, start: addr, end: addr + b.size };
+          addr += b.size;
+          return item;
+        });
+      }
+
+      function coalesceHoles() {
+        const merged = [];
+        let coalescedCount = 0;
+        for (const b of blocks) {
+          if (b.size <= 0) continue;
+          if (merged.length > 0 && merged[merged.length - 1].type === 'hole' && b.type === 'hole') {
+            merged[merged.length - 1].size += b.size;
+            coalescedCount++;
+          } else {
+            merged.push({ ...b });
+          }
+        }
+        blocks = merged;
+        return coalescedCount;
+      }
+
+      function getStats() {
+        let free = 0, largest = 0, holes = 0;
+        for (const b of blocks) {
+          if (b.type === 'hole') {
+            free += b.size;
+            holes++;
+            if (b.size > largest) largest = b.size;
+          }
+        }
+        const fragIndex = (holes > 1 && free > 0) ? Math.round((1 - (largest / free)) * 100) : 0;
+        return { free, largest, holes, fragIndex };
+      }
+
+      function setAlgo(newAlgo) {
+        algo = newAlgo;
+        appendLog('ext-console', `Allocation strategy set to [${newAlgo.toUpperCase()} FIT].`, 'info');
+        render();
+      }
+
+      function findHoleIndex(size) {
+        const withAddr = computeAddresses();
+        if (algo === 'first') {
+          return withAddr.findIndex(b => b.type === 'hole' && b.size >= size);
+        }
+        if (algo === 'best') {
+          let bestIdx = -1, bestSize = Infinity;
+          withAddr.forEach((b, i) => {
+            if (b.type === 'hole' && b.size >= size && b.size < bestSize) {
+              bestSize = b.size;
+              bestIdx = i;
+            }
+          });
+          return bestIdx;
+        }
+        if (algo === 'worst') {
+          let worstIdx = -1, worstSize = -1;
+          withAddr.forEach((b, i) => {
+            if (b.type === 'hole' && b.size >= size && b.size > worstSize) {
+              worstSize = b.size;
+              worstIdx = i;
+            }
+          });
+          return worstIdx;
+        }
+        if (algo === 'next') {
+          // Search from nextFitOffset to end, then wrap around
+          let startIdx = withAddr.findIndex(b => b.end > nextFitOffset);
+          if (startIdx === -1) startIdx = 0;
+          for (let offset = 0; offset < withAddr.length; offset++) {
+            const idx = (startIdx + offset) % withAddr.length;
+            if (withAddr[idx].type === 'hole' && withAddr[idx].size >= size) {
+              return idx;
+            }
+          }
+          return -1;
+        }
+        return -1;
+      }
+
+      function shakeHoles() {
+        document.querySelectorAll('.ext-hole-el').forEach(el => {
+          el.classList.remove('animate-shake-hole');
+          void el.offsetWidth;
+          el.classList.add('animate-shake-hole');
+        });
+      }
+
+      function allocate(size, customPid = null) {
+        const stats = getStats();
+        const idx = findHoleIndex(size);
+
+        if (idx === -1) {
+          if (stats.free >= size) {
+            const msg = `🚫 <strong>External Fragmentation Failure!</strong> Requested <strong>${size} KB</strong>. Total free RAM is <strong>${stats.free} KB</strong>, but the largest contiguous hole is only <strong>${stats.largest} KB</strong>. Click <em>Compact Memory</em> to fix!`;
+            showBanner(msg, 'error');
+            appendLog('ext-console', `FAIL ${customPid || 'P' + nextPid} (${size} KB): External Fragmentation! Free=${stats.free}K, MaxHole=${stats.largest}K.`, 'error');
+            render();
+            shakeHoles();
+          } else {
+            showBanner(`🚫 <strong>Out of Memory!</strong> Requested ${size} KB, only ${stats.free} KB free.`, 'error');
+            appendLog('ext-console', `FAIL (${size} KB): Insufficient total free RAM (${stats.free}K).`, 'error');
+          }
+          return false;
+        }
+
+        const withAddr = computeAddresses();
+        const hole = withAddr[idx];
+        const pid = customPid || `P${nextPid++}`;
+        const colorIdx = ((parseInt(pid.replace(/\D/g, '')) || nextPid) - 1) % PROC_COLORS.length;
+        const rem = hole.size - size;
+
+        const repl = [{ type: 'process', id: pid, size, colorIdx }];
+        if (rem > 0) repl.push({ type: 'hole', size: rem });
+        blocks.splice(idx, 1, ...repl);
+        nextFitOffset = (hole.start + size) % TOTAL_RAM;
+        coalesceHoles();
+
+        showBanner(`✓ Allocated <strong>${pid} (${size} KB)</strong> at ${toHexAddr(hole.start)} using <strong>${algo.toUpperCase()} FIT</strong>.`, 'success');
+        appendLog('ext-console', `ALLOC ${pid} (${size} KB) @ ${toHexAddr(hole.start)} [${algo.toUpperCase()} FIT].`, 'success');
+        render();
+        return true;
+      }
+
+      function freeByIndex(idx) {
+        if (!blocks[idx] || blocks[idx].type !== 'process') return;
+        const proc = blocks[idx];
+        blocks[idx] = { type: 'hole', size: proc.size };
+        const merged = coalesceHoles();
+        hideTooltip();
+        if (merged > 0) {
+          showBanner(`🔗 <strong>Coalescing Triggered!</strong> Freed <strong>${proc.id} (${proc.size} KB)</strong> and merged ${merged + 1} adjacent free holes into a larger contiguous block.`, 'info');
+          appendLog('ext-console', `FREE ${proc.id} (${proc.size} KB) -> Coalesced adjacent holes!`, 'warn');
+        } else {
+          showBanner(`Freed <strong>${proc.id} (${proc.size} KB)</strong>, creating a new free hole.`, 'info');
+          appendLog('ext-console', `FREE ${proc.id} (${proc.size} KB).`, 'info');
+        }
+        render();
+      }
+
+      function compact(silent = false) {
+        const withAddr = computeAddresses();
+        let newAddr = 0;
+        let kbMoved = 0;
+        let procsRelocated = 0;
+        const procs = [];
+
+        for (const b of withAddr) {
+          if (b.type === 'process') {
+            if (b.start !== newAddr) {
+              kbMoved += b.size;
+              procsRelocated++;
+            }
+            procs.push({ type: 'process', id: b.id, size: b.size, colorIdx: b.colorIdx });
+            newAddr += b.size;
+          }
+        }
+        const totalFree = TOTAL_RAM - newAddr;
+        blocks = [...procs];
+        if (totalFree > 0) blocks.push({ type: 'hole', size: totalFree });
+        nextFitOffset = newAddr % TOTAL_RAM;
+
+        if (!silent) {
+          if (procsRelocated === 0) {
+            showBanner('Memory is already compacted—no processes needed relocation.', 'info');
+          } else {
+            showBanner(`⚡ <strong>Compaction Complete!</strong> Merged all holes into one <strong>${totalFree} KB</strong> contiguous block. <strong>Relocation Cost:</strong> moved ${kbMoved} KB across ${procsRelocated} process(es).`, 'success');
+            appendLog('ext-console', `COMPACT: Moved ${kbMoved} KB (${procsRelocated} procs). Contiguous Free = ${totalFree} KB.`, 'success');
+          }
+        }
+        render();
+        return { kbMoved, procsRelocated, totalFree };
+      }
+
+      // Guided 5-Step Demo
+      const demoSteps = [
+        {
+          text: 'Click <strong>Next Step →</strong> to walk through how external fragmentation occurs and how compaction resolves it.',
+          run: () => { nextPid = 1; blocks = [{ type: 'hole', size: TOTAL_RAM }]; hideBanner(); render(); },
+        },
+        {
+          text: '<strong>Step 1:</strong> Fill 512 KB RAM with 5 variable-sized processes: P1 (100K), P2 (90K), P3 (110K), P4 (90K), P5 (122K).',
+          run: () => {
+            nextPid = 6;
+            blocks = [
+              { type: 'process', id: 'P1', size: 100, colorIdx: 0 },
+              { type: 'process', id: 'P2', size: 90, colorIdx: 1 },
+              { type: 'process', id: 'P3', size: 110, colorIdx: 2 },
+              { type: 'process', id: 'P4', size: 90, colorIdx: 3 },
+              { type: 'process', id: 'P5', size: 122, colorIdx: 4 },
+            ];
+            showBanner('Step 1: Loaded P1–P5 filling all 512 KB of RAM.', 'info');
+            appendLog('ext-console', 'DEMO Step 1: Loaded P1–P5 (512 KB full).', 'info');
+            render();
+          },
+        },
+        {
+          text: '<strong>Step 2:</strong> Terminate P2 (90 KB) and P4 (90 KB). RAM now has <strong>180 KB total free</strong>, split into two non-contiguous 90 KB holes.',
+          run: () => {
+            nextPid = 6;
+            blocks = [
+              { type: 'process', id: 'P1', size: 100, colorIdx: 0 },
+              { type: 'hole', size: 90 },
+              { type: 'process', id: 'P3', size: 110, colorIdx: 2 },
+              { type: 'hole', size: 90 },
+              { type: 'process', id: 'P5', size: 122, colorIdx: 4 },
+            ];
+            showBanner('Step 2: Terminated P2 & P4 -> Two scattered 90 KB holes (180 KB total free).', 'info');
+            appendLog('ext-console', 'DEMO Step 2: Freed P2 (90K) & P4 (90K).', 'warn');
+            render();
+          },
+        },
+        {
+          text: '<strong>Step 3:</strong> Attempt to allocate <strong>P6 (150 KB)</strong>. It FAILS due to External Fragmentation even though 180 KB is free!',
+          run: () => {
+            demoSteps[2].run();
+            allocate(150, 'P6');
+          },
+        },
+        {
+          text: '<strong>Step 4:</strong> Trigger <strong>Compaction</strong>. Active processes P3 and P5 shift left, merging both 90 KB holes into one <strong>180 KB</strong> contiguous block.',
+          run: () => {
+            demoSteps[2].run();
+            compact();
+          },
+        },
+        {
+          text: '<strong>Step 5:</strong> Now allocate <strong>P6 (150 KB)</strong> -> Succeeds cleanly with 30 KB contiguous free remaining!',
+          run: () => {
+            demoSteps[2].run();
+            compact(true);
+            allocate(150, 'P6');
+          },
+        },
+      ];
+
+      function updateDemoUI() {
+        document.getElementById('ext-demo-step-badge').textContent = `Step ${demoStep} / 5`;
+        document.getElementById('ext-demo-narrative').innerHTML = demoSteps[demoStep].text;
+      }
+      function demoNext() {
+        if (demoStep < 5) { demoStep++; demoSteps[demoStep].run(); updateDemoUI(); }
+      }
+      function demoPrev() {
+        if (demoStep > 0) { demoStep--; demoSteps[demoStep].run(); updateDemoUI(); }
+      }
+      function demoReset() {
+        demoStep = 0; demoSteps[0].run(); updateDemoUI();
+      }
+      function reset() {
+        demoReset();
+        appendLog('ext-console', 'RAM reset to 512 KB contiguous free.', 'info');
+      }
+
+      function render() {
+        // Algorithm buttons
+        ['first', 'best', 'worst', 'next'].forEach(a => {
+          const btn = document.getElementById(`ext-algo-${a}`);
+          btn.className = a === algo
+            ? 'px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer bg-indigo-600 text-white shadow-xs'
+            : 'px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 hover:border-indigo-400';
+        });
+
+        // Next Fit Rover
+        const roverTrack = document.getElementById('ext-rover-track');
+        if (algo === 'next') {
+          roverTrack.classList.remove('hidden');
+          document.getElementById('ext-rover-pin').style.left = `${(nextFitOffset / TOTAL_RAM) * 100}%`;
+        } else {
+          roverTrack.classList.add('hidden');
+        }
+
+        const strip = document.getElementById('ext-ram-strip');
+        const pills = document.getElementById('ext-proc-pills');
+        strip.innerHTML = '';
+        pills.innerHTML = '';
+
+        const withAddr = computeAddresses();
+        withAddr.forEach((b, idx) => {
+          const pct = (b.size / TOTAL_RAM) * 100;
+          const el = document.createElement('div');
+          el.style.width = `${pct}%`;
+
+          if (b.type === 'process') {
+            const col = PROC_COLORS[b.colorIdx % PROC_COLORS.length];
+            el.className = `mem-block ${col.bg} ${col.border} text-white rounded-lg border flex flex-col items-center justify-center p-1 cursor-pointer hover:brightness-110 overflow-hidden shadow-xs`;
+            el.onclick = () => freeByIndex(idx);
+            el.innerHTML = `
+              <span class="text-xs font-bold leading-tight truncate">${b.id}</span>
+              <span class="text-[10px] font-mono opacity-90 truncate">${b.size}K</span>
+            `;
+            bindTooltip(el, `
+              <div class="font-bold text-indigo-300 mb-1">Process ${b.id}</div>
+              <div class="font-mono text-[11px]">
+                Address: ${b.start}–${b.end} KB (${toHexAddr(b.start)}–${toHexAddr(b.end - 1)})<br/>
+                Size: ${b.size} KB • Internal Waste: 0 KB<br/>
+                <span class="text-rose-300">Click to terminate & free</span>
+              </div>
+            `);
+
+            // Process pill
+            const pill = document.createElement('button');
+            pill.className = `px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold text-white ${col.bg} hover:opacity-85 transition cursor-pointer`;
+            pill.textContent = `${b.id} (${b.size}K) ×`;
+            pill.onclick = () => freeByIndex(idx);
+            pills.appendChild(pill);
+          } else {
+            el.className = 'mem-block ext-hole-el free-hole-bg rounded-lg border-2 border-dashed border-slate-400 dark:border-slate-600 flex flex-col items-center justify-center p-1 overflow-hidden text-slate-600 dark:text-slate-300';
+            el.innerHTML = `
+              <span class="text-[10px] font-bold truncate">${b.size >= 40 ? 'Free' : ''}</span>
+              <span class="text-[10px] font-mono font-semibold truncate">${b.size}K</span>
+            `;
+            bindTooltip(el, `
+              <div class="font-bold text-emerald-300 mb-1">Contiguous Free Hole</div>
+              <div class="font-mono text-[11px]">
+                Address: ${b.start}–${b.end} KB (${toHexAddr(b.start)}–${toHexAddr(b.end - 1)})<br/>
+                Size: ${b.size} KB
+              </div>
+            `);
+          }
+          strip.appendChild(el);
+        });
+
+        // Telemetry
+        const stats = getStats();
+        document.getElementById('ext-m-free').textContent = `${stats.free} KB`;
+        document.getElementById('ext-m-largest').textContent = `${stats.largest} KB`;
+        document.getElementById('ext-m-holes').textContent = `${stats.holes}`;
+        const idxEl = document.getElementById('ext-m-index');
+        idxEl.textContent = `${stats.fragIndex}%`;
+        idxEl.className = stats.fragIndex > 0
+          ? 'text-lg font-bold font-mono text-rose-600 dark:text-rose-400 mt-0.5'
+          : 'text-lg font-bold font-mono text-emerald-600 dark:text-emerald-400 mt-0.5';
+      }
+
+      return { setAlgo, allocate, compact, demoNext, demoPrev, demoReset, reset, render };
+    })();
+
+    /* ==========================================================================
+       SECTION 4: ALLOCATION ALGORITHM ARENA (SIDE-BY-SIDE RACE)
+       ========================================================================== */
+    const arena = (() => {
+      const TOTAL_RAM = 512;
+      const workloads = {
+        sliver: [
+          { op: 'alloc', id: 'P1', size: 120 },
+          { op: 'alloc', id: 'P2', size: 100 },
+          { op: 'alloc', id: 'P3', size: 150 },
+          { op: 'alloc', id: 'P4', size: 142 },
+          { op: 'free', id: 'P1' }, // 120K hole
+          { op: 'free', id: 'P3' }, // 150K hole
+          { op: 'alloc', id: 'P5', size: 110 }, // Best Fit puts in 120K -> leaves tiny 10K sliver!
+          { op: 'alloc', id: 'P6', size: 130 }, // Fits in 150K
+          { op: 'alloc', id: 'P7', size: 30 },  // Worst Fit / First Fit vs Best Fit sliver
+        ],
+        classic: [
+          { op: 'alloc', id: 'P1', size: 100 },
+          { op: 'alloc', id: 'P2', size: 80 },
+          { op: 'alloc', id: 'P3', size: 120 },
+          { op: 'alloc', id: 'P4', size: 90 },
+          { op: 'alloc', id: 'P5', size: 122 },
+          { op: 'free', id: 'P2' },
+          { op: 'free', id: 'P4' },
+          { op: 'alloc', id: 'P6', size: 85 },
+          { op: 'alloc', id: 'P7', size: 95 },
+        ],
+        heavy: [
+          { op: 'alloc', id: 'P1', size: 160 },
+          { op: 'alloc', id: 'P2', size: 90 },
+          { op: 'alloc', id: 'P3', size: 140 },
+          { op: 'alloc', id: 'P4', size: 122 },
+          { op: 'free', id: 'P1' },
+          { op: 'free', id: 'P3' },
+          { op: 'alloc', id: 'P5', size: 135 },
+          { op: 'alloc', id: 'P6', size: 100 },
+          { op: 'alloc', id: 'P7', size: 55 },
+        ],
+      };
+
+      let currentKey = 'sliver';
+      let stepIdx = 0;
+      let runners = {};
+
+      function createRunner(name, type) {
+        return { name, type, blocks: [{ type: 'hole', size: TOTAL_RAM }], fails: 0 };
+      }
+
+      function coalesce(blocks) {
+        const res = [];
+        for (const b of blocks) {
+          if (b.size <= 0) continue;
+          if (res.length && res[res.length - 1].type === 'hole' && b.type === 'hole') res[res.length - 1].size += b.size;
+          else res.push({ ...b });
+        }
+        return res;
+      }
+
+      function applyOp(runner, req) {
+        if (req.op === 'free') {
+          runner.blocks = runner.blocks.map(b => (b.type === 'process' && b.id === req.id) ? { type: 'hole', size: b.size } : b);
+          runner.blocks = coalesce(runner.blocks);
+          return;
+        }
+        let target = -1;
+        if (runner.type === 'first') {
+          target = runner.blocks.findIndex(b => b.type === 'hole' && b.size >= req.size);
+        } else if (runner.type === 'best') {
+          let best = Infinity;
+          runner.blocks.forEach((b, i) => { if (b.type === 'hole' && b.size >= req.size && b.size < best) { best = b.size; target = i; } });
+        } else if (runner.type === 'worst') {
+          let worst = -1;
+          runner.blocks.forEach((b, i) => { if (b.type === 'hole' && b.size >= req.size && b.size > worst) { worst = b.size; target = i; } });
+        }
+        if (target === -1) {
+          runner.fails++;
+          return;
+        }
+        const hole = runner.blocks[target];
+        const colorIdx = (parseInt(req.id.replace(/\D/g, '')) - 1) % PROC_COLORS.length;
+        const repl = [{ type: 'process', id: req.id, size: req.size, colorIdx }];
+        if (hole.size > req.size) repl.push({ type: 'hole', size: hole.size - req.size });
+        runner.blocks.splice(target, 1, ...repl);
+      }
+
+      function loadWorkload(key) {
+        currentKey = key;
+        reset();
+      }
+
+      function reset() {
+        stepIdx = 0;
+        runners = {
+          first: createRunner('First Fit', 'first'),
+          best: createRunner('Best Fit', 'best'),
+          worst: createRunner('Worst Fit', 'worst'),
+        };
+        render();
+      }
+
+      function step() {
+        const list = workloads[currentKey];
+        if (stepIdx >= list.length) return;
+        const req = list[stepIdx++];
+        Object.values(runners).forEach(r => applyOp(r, req));
+        render();
+      }
+
+      function runAll() {
+        const list = workloads[currentKey];
+        while (stepIdx < list.length) step();
+      }
+
+      function render() {
+        const list = workloads[currentKey];
+        const nextReq = list[stepIdx];
+        document.getElementById('arena-next-op').textContent = nextReq
+          ? (nextReq.op === 'alloc' ? `ALLOC ${nextReq.id} (${nextReq.size} KB)` : `FREE ${nextReq.id}`)
+          : 'Workload Complete ✓';
+        document.getElementById('arena-progress').textContent = `Step ${stepIdx} / ${list.length}`;
+
+        const container = document.getElementById('arena-tracks');
+        container.innerHTML = '';
+
+        Object.values(runners).forEach(r => {
+          let holes = 0, largest = 0;
+          r.blocks.forEach(b => { if (b.type === 'hole') { holes++; if (b.size > largest) largest = b.size; } });
+
+          const row = document.createElement('div');
+          row.className = 'rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/40 p-3.5 space-y-2';
+          row.innerHTML = `
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span class="font-bold text-slate-900 dark:text-white">${r.name}</span>
+              <div class="flex items-center gap-3 font-mono text-[11px]">
+                <span class="${r.fails > 0 ? 'text-rose-600 dark:text-rose-400 font-bold' : 'text-emerald-600 dark:text-emerald-400'}">Fails: ${r.fails}</span>
+                <span class="text-slate-600 dark:text-slate-400">Max Hole: <strong>${largest}K</strong></span>
+                <span class="text-slate-600 dark:text-slate-400">Holes: <strong>${holes}</strong></span>
+              </div>
+            </div>
+            <div class="w-full h-11 bg-slate-200/70 dark:bg-slate-900 rounded-lg p-1 flex gap-1 overflow-hidden">
+              ${r.blocks.map(b => {
+                const pct = (b.size / TOTAL_RAM) * 100;
+                if (b.type === 'process') {
+                  const col = PROC_COLORS[b.colorIdx % PROC_COLORS.length];
+                  return `<div class="mem-block ${col.bg} text-white rounded flex items-center justify-center text-[10px] font-mono font-bold overflow-hidden px-0.5" style="width:${pct}%">${b.id} (${b.size}K)</div>`;
+                }
+                return `<div class="mem-block free-hole-bg border border-dashed border-slate-400 dark:border-slate-600 rounded flex items-center justify-center text-[10px] font-mono text-slate-500 dark:text-slate-400 overflow-hidden" style="width:${pct}%">${b.size}K</div>`;
+              }).join('')}
+            </div>
+          `;
+          container.appendChild(row);
+        });
+      }
+
+      reset();
+      return { loadWorkload, step, runAll, reset };
+    })();
+
+    /* ==========================================================================
+       SECTION 5: INTERACTIVE PAGING VISUALIZER (LOGICAL -> PAGE TABLE -> PHYSICAL)
+       ========================================================================== */
+    const pagingDemo = (() => {
+      const PAGE_SIZE = 32;
+      const TOTAL_FRAMES = 16; // 512 KB
+      let procSize = 135;
+      let osFrames = [0, 2, 3, 6, 9, 12, 14]; // Scattered OS-occupied frames
+      let pageTable = []; // [{ page, frame, used, waste }]
+
+      function setSize(s) {
+        procSize = s;
+        document.getElementById('paging-slider').value = s;
+        document.getElementById('paging-size-label').textContent = `${s} KB`;
+        mapProcess();
+      }
+
+      function shuffleRAM() {
+        const all = Array.from({ length: TOTAL_FRAMES }, (_, i) => i);
+        for (let i = all.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [all[i], all[j]] = [all[j], all[i]];
+        }
+        osFrames = all.slice(0, 7).sort((a, b) => a - b);
+        mapProcess();
+      }
+
+      function mapProcess() {
+        const pagesNeeded = Math.ceil(procSize / PAGE_SIZE);
+        const freeFrames = Array.from({ length: TOTAL_FRAMES }, (_, i) => i).filter(f => !osFrames.includes(f));
+        pageTable = [];
+        let rem = procSize;
+        for (let p = 0; p < pagesNeeded && p < freeFrames.length; p++) {
+          const used = Math.min(PAGE_SIZE, rem);
+          pageTable.push({ page: p, frame: freeFrames[p], used, waste: PAGE_SIZE - used });
+          rem -= used;
+        }
+        render();
+      }
+
+      function highlightPair(pageNum, frameNum, active) {
+        const lEl = document.getElementById(`pg-logical-${pageNum}`);
+        const fEl = document.getElementById(`pg-frame-${frameNum}`);
+        if (lEl) lEl.classList.toggle('paging-highlight', active);
+        if (fEl) fEl.classList.toggle('paging-highlight', active);
+      }
+
+      function render() {
+        const pagesNeeded = Math.ceil(procSize / PAGE_SIZE);
+        const lastWaste = (pagesNeeded * PAGE_SIZE) - procSize;
+        document.getElementById('paging-summary').innerHTML = `Pages: <strong>${pagesNeeded}</strong> • External Frag: <strong class="text-emerald-600 dark:text-emerald-400">0 KB</strong> • Last-Page Waste: <strong class="text-amber-600 dark:text-amber-400">${lastWaste} KB</strong>`;
+
+        // 1. Logical Memory
+        const logEl = document.getElementById('paging-logical');
+        logEl.innerHTML = pageTable.map(row => `
+          <div id="pg-logical-${row.page}" class="mem-block rounded-lg border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 p-2 flex items-center justify-between gap-2">
+            <span class="text-xs font-mono font-bold text-indigo-700 dark:text-indigo-300 shrink-0">Page ${row.page}</span>
+            <div class="flex-1 h-6 rounded overflow-hidden flex border border-slate-300 dark:border-slate-700">
+              <div class="bg-indigo-600 text-white text-[10px] font-mono flex items-center justify-center" style="width:${(row.used / PAGE_SIZE) * 100}%">${row.used}K</div>
+              ${row.waste > 0 ? `<div class="striped-internal border-l border-red-400 text-[10px] font-mono font-bold text-red-700 dark:text-red-300 flex items-center justify-center" style="width:${(row.waste / PAGE_SIZE) * 100}%">${row.waste}K</div>` : ''}
+            </div>
+          </div>
+        `).join('');
+
+        // 2. Page Table
+        const tblEl = document.getElementById('paging-table');
+        tblEl.innerHTML = pageTable.map(row => `
+          <div onmouseenter="pagingDemo.highlightPair(${row.page}, ${row.frame}, true)" onmouseleave="pagingDemo.highlightPair(${row.page}, ${row.frame}, false)"
+            class="flex items-center justify-between px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-amber-400 hover:bg-amber-50/50 dark:hover:bg-amber-950/30 font-mono text-xs cursor-pointer transition">
+            <span class="font-bold text-indigo-600 dark:text-indigo-400">Page ${row.page}</span>
+            <span class="text-slate-400">→</span>
+            <span class="font-bold text-emerald-600 dark:text-emerald-400">Frame ${row.frame}</span>
+          </div>
+        `).join('');
+
+        // 3. Physical RAM
+        const physEl = document.getElementById('paging-physical');
+        physEl.innerHTML = '';
+        for (let f = 0; f < TOTAL_FRAMES; f++) {
+          const mapped = pageTable.find(r => r.frame === f);
+          const isOS = osFrames.includes(f);
+          const box = document.createElement('div');
+          box.id = `pg-frame-${f}`;
+          if (mapped) {
+            box.className = 'mem-block rounded-lg border-2 border-emerald-500 bg-indigo-600 text-white p-2 text-center shadow-xs';
+            box.innerHTML = `<div class="text-[10px] font-mono opacity-80">F${f}</div><div class="text-xs font-bold">Page ${mapped.page}</div><div class="text-[9px] font-mono">${mapped.used}K${mapped.waste ? `+${mapped.waste}K` : ''}</div>`;
+          } else if (isOS) {
+            box.className = 'rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 p-2 text-center';
+            box.innerHTML = `<div class="text-[10px] font-mono">F${f}</div><div class="text-[11px] font-semibold">OS/Other</div>`;
+          } else {
+            box.className = 'rounded-lg border border-dashed border-slate-300 dark:border-slate-700 free-hole-bg text-slate-400 p-2 text-center';
+            box.innerHTML = `<div class="text-[10px] font-mono">F${f}</div><div class="text-[11px]">Free</div>`;
+          }
+          physEl.appendChild(box);
+        }
+      }
+
+      mapProcess();
+      return { setSize, shuffleRAM, mapProcess, highlightPair };
+    })();
+
+    /* ==========================================================================
+       SECTION 7: INTERACTIVE OS MASTERY QUIZ (6 QUESTIONS)
+       ========================================================================== */
+    const quiz = (() => {
+      const questions = [
+        {
+          q: '1. [Numerical] A 73 KB process is loaded into a Paging system with a 16 KB page size. How much Internal Fragmentation occurs?',
+          options: ['7 KB', '9 KB', '16 KB', '0 KB'],
+          answer: 0,
+          exp: 'Step-by-step: Pages needed = ceil(73 / 16) = 5 pages. Total allocated = 5 × 16 KB = 80 KB. Internal Fragmentation = 80 KB − 73 KB = 7 KB (in the 5th page only).',
+        },
+        {
+          q: '2. [Conceptual] Which memory management scheme completely eliminates External Fragmentation?',
+          options: ['Variable-Size Partitioning', 'Pure Segmentation', 'Paging', 'First-Fit Allocation'],
+          answer: 2,
+          exp: 'Paging divides physical RAM into fixed-size frames and allows a process\'s pages to be placed in any non-contiguous free frames, eliminating external fragmentation.',
+        },
+        {
+          q: '3. [Diagnosis] Free memory consists of three non-contiguous holes: 45 KB, 70 KB, and 60 KB (175 KB total). A 100 KB process fails to allocate. What is this?',
+          options: ['Internal Fragmentation', 'External Fragmentation', 'Thrashing', 'Page Fault'],
+          answer: 1,
+          exp: 'Total Free RAM (175 KB) ≥ Request (100 KB), but the Largest Contiguous Hole (70 KB) < 100 KB. This is the exact definition of External Fragmentation.',
+        },
+        {
+          q: '4. [Algorithm] Free holes are [100 KB, 500 KB, 200 KB, 300 KB]. Which hole does Best Fit select for a 212 KB process?',
+          options: ['100 KB', '500 KB', '200 KB', '300 KB'],
+          answer: 3,
+          exp: 'Best Fit chooses the smallest hole that is ≥ 212 KB. Between 500 KB and 300 KB, 300 KB is smaller (leaving an 88 KB leftover hole).',
+        },
+        {
+          q: '5. [Trade-off] Why do modern Operating Systems avoid running Memory Compaction frequently?',
+          options: [
+            'Compaction increases Internal Fragmentation',
+            'Compaction requires copying large amounts of RAM and pausing processes (high CPU/time overhead)',
+            'Compaction only works with Fixed-Size Partitions',
+            'Compaction cannot merge more than two holes',
+          ],
+          answer: 1,
+          exp: 'Compaction must physically relocate active processes in RAM and update base/limit registers, which is expensive in CPU cycles and memory bandwidth.',
+        },
+        {
+          q: '6. [Numerical] In a Paging system with a 32 KB page size, what is the average expected Internal Fragmentation per process?',
+          options: ['8 KB', '16 KB', '32 KB', '0 KB'],
+          answer: 1,
+          exp: 'Statistically, the last page of a process is on average half full, so Expected Internal Fragmentation = Page Size / 2 = 32 KB / 2 = 16 KB.',
+        },
+      ];
+
+      let answered = {};
+      let score = 0;
+
+      function pick(qIdx, oIdx) {
+        if (answered[qIdx] !== undefined) return;
+        answered[qIdx] = oIdx;
+        if (oIdx === questions[qIdx].answer) score++;
+        render();
+      }
+
+      function reset() {
+        answered = {};
+        score = 0;
+        render();
+      }
+
+      function render() {
+        const container = document.getElementById('quiz-container');
+        container.innerHTML = '';
+        const count = Object.keys(answered).length;
+        document.getElementById('quiz-score-badge').textContent = `Score: ${score} / ${questions.length}`;
+        document.getElementById('quiz-progress-bar').style.width = `${(count / questions.length) * 100}%`;
+
+        questions.forEach((item, qIdx) => {
+          const picked = answered[qIdx];
+          const card = document.createElement('div');
+          card.className = 'rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/40 p-4 sm:p-5';
+          card.innerHTML = `
+            <div class="font-semibold text-sm sm:text-base text-slate-900 dark:text-white mb-3">${item.q}</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              ${item.options.map((opt, oIdx) => {
+                let cls = 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:border-indigo-400 text-slate-700 dark:text-slate-200';
+                if (picked !== undefined) {
+                  if (oIdx === item.answer) cls = 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-500 text-emerald-900 dark:text-emerald-200 font-semibold';
+                  else if (oIdx === picked) cls = 'bg-rose-50 dark:bg-rose-950/50 border-rose-500 text-rose-900 dark:text-rose-200';
+                  else cls = 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-400 opacity-60';
+                }
+                return `<button onclick="quiz.pick(${qIdx}, ${oIdx})" ${picked !== undefined ? 'disabled' : ''} class="text-left px-3.5 py-2.5 rounded-lg border text-xs sm:text-sm transition cursor-pointer disabled:cursor-default ${cls}">${opt}</button>`;
+              }).join('')}
+            </div>
+            ${picked !== undefined ? `
+              <div class="mt-3 text-xs px-3.5 py-2.5 rounded-lg ${picked === item.answer ? 'bg-emerald-100/80 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200' : 'bg-amber-100/80 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200'}">
+                <strong>${picked === item.answer ? '✓ Correct!' : '✗ Incorrect.'}</strong> ${item.exp}
+              </div>
+            ` : ''}
+          `;
+          container.appendChild(card);
+        });
+      }
+
+      render();
+      return { pick, reset };
+    })();
+
+    /* ==========================================================================
+       INITIALIZE ON WINDOW LOAD
+       ========================================================================== */
+    window.onload = function () {
+      updateThemeUI();
+      renderParkingAnalogy();
+      internalLab.preset('balanced');
+      externalLab.demoNext(); // Load Step 1
+      externalLab.demoNext(); // Load Step 2 (ready with scattered holes)
+    };
+  </script>
+</body>
+</html>
